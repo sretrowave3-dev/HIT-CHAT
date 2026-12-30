@@ -1,7 +1,24 @@
-# Binaries and builds
+# Dependencies
+node_modules/
+legacy/web/node_modules/
+package-lock.json.bak
+
+# Next.js & Vercel
+.next/
+out/
+.vercel/
+next-env.d.ts
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Legacy binaries and builds
 bin/
+legacy/bin/
 dist/
-web/dist/
+legacy/web/dist/
 *.exe
 *.exe~
 *.dll
@@ -9,11 +26,6 @@ web/dist/
 *.dylib
 *.test
 *.out
-
-# Dependencies
-node_modules/
-web/node_modules/
-package-lock.json.bak
 
 # TLS certificates and dev secrets
 .campusnet-tls/
@@ -26,3 +38,4 @@ package-lock.json.bak
 Thumbs.db
 .vscode/
 .idea/
+.neon

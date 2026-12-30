@@ -1,0 +1,126 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #D7191F;
+    color: #2A0A08;
+    line-height: 1.5;
+    overflow-x: hidden;
+  }
+}
+
+/* Full-viewport fixed grain overlay (risograph texture) */
+.poster-grain-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  opacity: 0.14;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 300 300' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+  background-size: 300px 300px;
+}
+
+/* Subtle halftone dot accent */
+.poster-halftone-pattern {
+  background-image: radial-gradient(#2A0A08 20%, transparent 20%);
+  background-position: 0 0;
+  background-size: 6px 6px;
+  opacity: 0.10;
+  pointer-events: none;
+}
+
+/* Per-surface cream paper texture */
+.paper-surface {
+  background-color: #F6EACB;
+  background-image: radial-gradient(rgba(42, 10, 8, 0.045) 1px, transparent 0);
+  background-size: 8px 8px;
+}
+
+.paper-card {
+  background-color: #FFFDF8;
+  border: 2px solid #2A0A08;
+  box-shadow: 3px 3px 0px #2A0A08;
+}
+
+.poster-btn {
+  border: 2px solid #2A0A08;
+  box-shadow: 3px 3px 0px #2A0A08;
+  transition: transform 0.08s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.08s ease;
+}
+
+.poster-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #2A0A08;
+}
+
+.poster-btn:active:not(:disabled) {
+  transform: translate(2px, 2px) scale(0.98);
+  box-shadow: 1px 1px 0px #2A0A08;
+}
+
+.poster-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.poster-input {
+  background-color: #FFFDF8;
+  border: 2px solid #2A0A08;
+  box-shadow: inset 2px 2px 0px rgba(42, 10, 8, 0.08);
+  color: #2A0A08;
+}
+
+.poster-input:focus {
+  outline: none;
+  box-shadow: 3px 3px 0px #2A0A08;
+}
+
+.poster-hard-title {
+  text-shadow: 3px 3px 0px #2A0A08;
+}
+
+.marquee-container {
+  display: flex;
+  overflow: hidden;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.marquee-content {
+  display: flex;
+  flex-shrink: 0;
+  animation: marqueeScroll 28s linear infinite;
+}
+
+.marquee-container:hover .marquee-content {
+  animation-play-state: paused;
+}
+
+@keyframes marqueeScroll {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-content {
+    animation: none;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #F6EACB;
+  border-left: 2px solid #2A0A08;
+}
+::-webkit-scrollbar-thumb {
+  background: #2A0A08;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #8E0E12;
+}
