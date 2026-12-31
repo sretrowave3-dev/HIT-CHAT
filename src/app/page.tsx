@@ -6,8 +6,9 @@ import { getDb, hasDatabaseUrl } from '@/db';
 import { groupChats } from '@/db/schema';
 import { isGoogleAuthConfigured } from '@/lib/auth';
 import { getSessionAndProfile } from '@/lib/session';
+import { hasOwnerAccess, isOwnerGateActive } from '@/lib/owner-gate';
 import { GoogleSignInButton } from '@/components/GoogleSignInButton';
-import { ChevronMotif, LotusMotif, PersonaAvatar, SparkleMotif } from '@/components/PosterMotifs';
+import { ChevronMotif, GoogleIcon, LotusMotif, PersonaAvatar, SparkleMotif } from '@/components/PosterMotifs';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,6 +39,7 @@ async function getTopGroupsPreview() {
 
 export default async function LandingPage() {
   const configured = isGoogleAuthConfigured();
+  const gateLocked = isOwnerGateActive() && !(await hasOwnerAccess());
   let isSignedIn = false;
   try {
     const ctx = await getSessionAndProfile();
@@ -125,12 +127,22 @@ export default async function LandingPage() {
           </p>
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-4 pt-1">
-            {isSignedIn ? (
+            {isSignedIn && !gateLocked ? (
               <Link
                 href="/app"
                 className="poster-btn px-7 py-4 bg-poster-yellow text-poster-ink font-bungee text-sm rounded-[16px_4px_16px_4px] text-center"
               >
                 ENTER MEETIOUR →
+              </Link>
+            ) : gateLocked ? (
+              <Link
+                href="/login"
+                className="poster-btn w-full sm:w-auto px-6 py-3.5 bg-poster-yellow hover:bg-poster-mustard text-poster-ink font-bungee text-sm tracking-wide rounded-[16px_4px_16px_4px] flex items-center justify-center gap-3"
+              >
+                <span className="bg-white p-1 border border-poster-ink rounded-sm inline-flex">
+                  <GoogleIcon className="w-4 h-4" />
+                </span>
+                <span>JOIN WITH GOOGLE</span>
               </Link>
             ) : (
               <GoogleSignInButton

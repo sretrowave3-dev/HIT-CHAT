@@ -1,6 +1,7 @@
 import React from 'react';
 import { redirect } from 'next/navigation';
 import { getSessionAndProfile, toPublicPersona } from '@/lib/session';
+import { hasOwnerAccess } from '@/lib/owner-gate';
 import { MeetiourWorkspace } from '@/components/MeetiourWorkspace';
 
 export const dynamic = 'force-dynamic';
@@ -10,6 +11,10 @@ export default async function AppPage({
 }: {
   searchParams: Promise<{ tab?: string }>;
 }) {
+  if (!(await hasOwnerAccess())) {
+    redirect('/login');
+  }
+
   const ctx = await getSessionAndProfile();
   if (!ctx) {
     redirect('/login');

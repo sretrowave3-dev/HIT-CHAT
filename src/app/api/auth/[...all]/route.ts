@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuth, isGoogleAuthConfigured } from '@/lib/auth';
+import { hasOwnerAccessFromCookieHeader, isOwnerGateActive } from '@/lib/owner-gate';
 
 export async function GET(request: NextRequest) {
   if (!isGoogleAuthConfigured()) {
@@ -18,6 +19,16 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (
+    isOwnerGateActive() &&
+    request.nextUrl.pathname.includes('/sign-in') &&
+    !hasOwnerAccessFromCookieHeader(request.headers.get('cookie'))
+  ) {
+    return NextResponse.json(
+      { error: 'Site is under construction. Owner key required.' },
+      { status: 403 }
+    );
+  }
   if (!isGoogleAuthConfigured()) {
     return NextResponse.json(
       { error: 'Google authentication is not configured yet. Check environment variables.' },

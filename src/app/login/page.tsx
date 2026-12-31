@@ -4,12 +4,22 @@ import { redirect } from 'next/navigation';
 import { Shield, Lock, ArrowLeft } from 'lucide-react';
 import { isGoogleAuthConfigured } from '@/lib/auth';
 import { getSessionAndProfile } from '@/lib/session';
+import { hasOwnerAccess, isOwnerGateActive } from '@/lib/owner-gate';
 import { GoogleSignInButton } from '@/components/GoogleSignInButton';
 import { LotusMotif } from '@/components/PosterMotifs';
+import { UnderConstructionGate } from '@/components/UnderConstructionGate';
+import { LockGateButton } from '@/components/LockGateButton';
 
 export const dynamic = 'force-dynamic';
 
 export default async function LoginPage() {
+  const gateActive = isOwnerGateActive();
+  const unlocked = await hasOwnerAccess();
+
+  if (gateActive && !unlocked) {
+    return <UnderConstructionGate />;
+  }
+
   const configured = isGoogleAuthConfigured();
   try {
     const ctx = await getSessionAndProfile();
@@ -78,6 +88,12 @@ export default async function LoginPage() {
               <code className="text-poster-mustard">GOOGLE_CLIENT_SECRET</code> in Vercel or{' '}
               <code>.env.local</code>, then run <code>npm run db:push</code>.
             </p>
+          </div>
+        )}
+
+        {gateActive && (
+          <div className="mt-4 pt-3 border-t border-poster-ink/20 text-center">
+            <LockGateButton />
           </div>
         )}
       </div>

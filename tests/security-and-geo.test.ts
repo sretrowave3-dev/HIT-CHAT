@@ -120,3 +120,36 @@ describe('Meetiour Zod validators', () => {
     ).toBe(false);
   });
 });
+
+import {
+  createOwnerGateToken,
+  isOwnerGateActive,
+  verifyOwnerGateToken,
+  verifyOwnerPassword,
+} from '@/lib/owner-gate';
+
+describe('Meetiour owner construction gate', () => {
+  it('activates only when OWNER_ACCESS_PASSWORD is set and verifies constant-time password & tokens', () => {
+    const prev = process.env.OWNER_ACCESS_PASSWORD;
+    delete process.env.OWNER_ACCESS_PASSWORD;
+    expect(isOwnerGateActive()).toBe(false);
+
+    process.env.OWNER_ACCESS_PASSWORD = 'super-secret-builder-key';
+    expect(isOwnerGateActive()).toBe(true);
+    expect(verifyOwnerPassword('super-secret-builder-key')).toBe(true);
+    expect(verifyOwnerPassword('wrong-key')).toBe(false);
+    expect(verifyOwnerPassword('')).toBe(false);
+
+    const token = createOwnerGateToken();
+    expect(verifyOwnerGateToken(token)).toBe(true);
+    expect(verifyOwnerGateToken(`${token}tampered`)).toBe(false);
+    expect(verifyOwnerGateToken('invalid')).toBe(false);
+
+    if (prev === undefined) {
+      delete process.env.OWNER_ACCESS_PASSWORD;
+    } else {
+      process.env.OWNER_ACCESS_PASSWORD = prev;
+    }
+  });
+});
+

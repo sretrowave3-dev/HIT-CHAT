@@ -1,12 +1,17 @@
 import React from 'react';
 import { redirect } from 'next/navigation';
 import { getSessionAndProfile } from '@/lib/session';
+import { hasOwnerAccess } from '@/lib/owner-gate';
 import { OnboardingForm } from '@/components/OnboardingForm';
 import { LotusMotif } from '@/components/PosterMotifs';
 
 export const dynamic = 'force-dynamic';
 
 export default async function OnboardingPage() {
+  if (!(await hasOwnerAccess())) {
+    redirect('/login');
+  }
+
   const ctx = await getSessionAndProfile();
   if (!ctx) {
     redirect('/login');
