@@ -17,6 +17,8 @@ import {
   EyeOff,
   Loader2,
   Ban,
+  Building2,
+  HeartHandshake,
 } from 'lucide-react';
 import { MOOD_TAGS } from '@/lib/constants';
 import { authClient } from '@/lib/auth-client';
@@ -24,9 +26,10 @@ import { LotusMotif, PersonaAvatar } from './PosterMotifs';
 import { ChatThreadPane } from './ChatThreadPane';
 import { CreateGroupModal } from './CreateGroupModal';
 import { OnboardingForm } from './OnboardingForm';
-import { DirectThreadDTO, GroupDTO, PersonaDTO } from './types';
+import { ConnectTab } from './ConnectTab';
+import { DirectThreadDTO, GroupDTO, PairLeaderboardDTO, PersonaDTO } from './types';
 
-type TabKey = 'strangers' | 'groups' | 'leaderboard' | 'nearby' | 'safety';
+type TabKey = 'connect' | 'strangers' | 'groups' | 'leaderboard' | 'nearby' | 'safety';
 
 interface MeetiourWorkspaceProps {
   initialProfile: PersonaDTO;
@@ -40,10 +43,10 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
   initialJoinCode,
 }) => {
   const router = useRouter();
-  const validTabs: TabKey[] = ['strangers', 'groups', 'leaderboard', 'nearby', 'safety'];
+  const validTabs: TabKey[] = ['connect', 'strangers', 'groups', 'leaderboard', 'nearby', 'safety'];
   const startTab: TabKey = validTabs.includes(initialTab as TabKey)
     ? (initialTab as TabKey)
-    : 'strangers';
+    : 'connect';
 
   const [tab, setTab] = useState<TabKey>(startTab);
   const [profile, setProfile] = useState<PersonaDTO>(initialProfile);
@@ -70,6 +73,7 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
   // Leaderboard
   const [lbPeriod, setLbPeriod] = useState<'daily' | 'weekly' | 'all'>('weekly');
   const [leaderboard, setLeaderboard] = useState<GroupDTO[]>([]);
+  const [pairLeaderboard, setPairLeaderboard] = useState<PairLeaderboardDTO[]>([]);
 
   // Nearby Strangers
   const [nearbyStrangers, setNearbyStrangers] = useState<PersonaDTO[]>([]);
@@ -113,10 +117,17 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
   }, [gcScope, gcTopic, gcSearch]);
 
   const refreshLeaderboard = useCallback(async () => {
-    const res = await fetch(`/api/leaderboard?period=${lbPeriod}`, { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
+    const [gcRes, pairRes] = await Promise.all([
+      fetch(`/api/leaderboard?period=${lbPeriod}`, { cache: 'no-store' }),
+      fetch('/api/pairs/leaderboard', { cache: 'no-store' }),
+    ]);
+    if (gcRes.ok) {
+      const data = await gcRes.json();
       setLeaderboard(data.groups ?? []);
+    }
+    if (pairRes.ok) {
+      const pData = await pairRes.json();
+      setPairLeaderboard(pData.pairs ?? []);
     }
   }, [lbPeriod]);
 
@@ -342,11 +353,12 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
   };
 
   const navItems: { key: TabKey; label: string; icon: React.ReactNode }[] = [
+    { key: 'connect', label: 'Connect', icon: <HeartHandshake className="w-4 h-4" /> },
     { key: 'strangers', label: 'Strangers', icon: <MessageCircleHeart className="w-4 h-4" /> },
     { key: 'groups', label: 'GCs', icon: <Users className="w-4 h-4" /> },
-    { key: 'leaderboard', label: 'Top GCs', icon: <Trophy className="w-4 h-4" /> },
+    { key: 'leaderboard', label: 'Top', icon: <Trophy className="w-4 h-4" /> },
     { key: 'nearby', label: 'Near You', icon: <MapPin className="w-4 h-4" /> },
-    { key: 'safety', label: 'Privacy', icon: <Shield className="w-4 h-4" /> },
+    { key: 'safety', label: 'Profile', icon: <Shield className="w-4 h-4" /> },
   ];
 
   const switchTab = (next: TabKey) => {
@@ -464,6 +476,54 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
             />
           ) : (
             <div className="space-y-5">
+              {/* IN-YOUR-FACE PROFILE / OFFICE UPDATE NUDGE */}
+              {tab !== 'safety' &&
+                (!profile.organization || (profile.profilePercent ?? 0) < 80) && (
+                  <div className="bg-poster-yellow border-3 border-poster-ink shadow-hard-lg rounded-[22px_6px_22px_6px] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0">
+                      <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-poster-deepred flex items-center gap-1.5">
+                        <Building2 className="w-4 h-4" />
+                        ACTION NEEDED · PROFILE {profile.profilePercent ?? 0}% COMPLETE
+                      </p>
+                      <h2 className="font-bungee text-lg sm:text-xl text-poster-ink leading-tight">
+                        {profile.organization
+                          ? 'FINISH YOUR PROFILE FOR BETTER MATCHES'
+                          : 'JOINED A NEW OFFICE OR CAMPUS?'}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-poster-ink/90">
+                        Update your company/campus, interests, and punctual chat slot so our
+                        algorithm prioritizes <strong>your people</strong> first!
+                      </p>
+                      <div className="w-full max-w-xs h-3 bg-white border-2 border-poster-ink rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-poster-red transition-all"
+                          style={{ width: `${Math.max(10, profile.profilePercent ?? 10)}%` }}
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('safety')}
+                      className="poster-btn px-5 py-3 bg-poster-ink text-poster-yellow font-bungee text-xs rounded-[12px_4px_12px_4px] shrink-0"
+                    >
+                      UPDATE PROFILE NOW →
+                    </button>
+                  </div>
+                )}
+
+              {/* TAB: CAMPUS / OFFICE CONNECT & PUNCTUAL PAIRS */}
+              {tab === 'connect' && (
+                <ConnectTab
+                  profile={profile}
+                  onOpenProfileEdit={() => switchTab('safety')}
+                  onOpenDirect={(thread) => {
+                    setActiveDirect(thread);
+                    setActiveGroup(null);
+                  }}
+                  onToast={showToast}
+                />
+              )}
+
               {/* TAB: 1:1 STRANGERS */}
               {tab === 'strangers' && (
                 <>
@@ -743,8 +803,70 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
 
               {/* TAB: LEADERBOARD */}
               {tab === 'leaderboard' && (
-                <div className="paper-surface border-2 border-poster-ink shadow-hard-lg rounded-[26px_8px_26px_8px] p-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-poster-ink pb-3">
+                <div className="space-y-5">
+                  <div className="paper-surface border-2 border-poster-ink shadow-hard-lg rounded-[26px_8px_26px_8px] p-5 space-y-4">
+                    <div className="border-b-2 border-poster-ink pb-3">
+                      <h2 className="font-bungee text-2xl flex items-center gap-2">
+                        <HeartHandshake className="w-6 h-6 text-poster-deepred" /> TOP PUNCTUAL PAIRS
+                      </h2>
+                      <p className="font-mono text-[11px] text-poster-ink/75">
+                        Couples who chat consistently inside their shared time slot earn higher XP,
+                        badges, and priority pushes!
+                      </p>
+                    </div>
+                    {pairLeaderboard.length === 0 ? (
+                      <div className="paper-card p-5 rounded-[16px_4px_16px_4px] text-center">
+                        <p className="font-bungee text-sm">NO PAIR STREAKS YET</p>
+                        <p className="text-xs text-poster-ink/75 mt-1">
+                          Connect with someone from your office or campus and hit your punctual
+                          window daily to claim #1!
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {pairLeaderboard.map((pair, idx) => (
+                          <div
+                            key={pair.id}
+                            className="paper-card p-3.5 rounded-[16px_4px_16px_4px] flex flex-wrap items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`w-9 h-9 shrink-0 border-2 border-poster-ink rounded-[10px_3px_10px_3px] font-bungee text-sm flex items-center justify-center shadow-hard-sm ${
+                                  idx === 0
+                                    ? 'bg-poster-yellow'
+                                    : idx === 1
+                                    ? 'bg-poster-cream'
+                                    : 'bg-white'
+                                }`}
+                              >
+                                #{pair.rank}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="font-bungee text-sm truncate">
+                                  {pair.memberA?.displayName ?? 'Member'} ×{' '}
+                                  {pair.memberB?.displayName ?? 'Member'}
+                                </p>
+                                <p className="font-mono text-[10px] text-poster-ink/75 truncate">
+                                  {pair.sharedOrg} · {pair.slotLabel} · 🔥 {pair.streakDays}d streak
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="bg-poster-ink text-poster-yellow font-mono text-[10px] font-bold px-2 py-1 rounded-sm">
+                                {pair.rewardTier.badge} {pair.rewardTier.label}
+                              </span>
+                              <span className="font-bungee text-sm text-poster-deepred">
+                                {pair.pairPoints} XP
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="paper-surface border-2 border-poster-ink shadow-hard-lg rounded-[26px_8px_26px_8px] p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-poster-ink pb-3">
                     <div>
                       <h2 className="font-bungee text-2xl flex items-center gap-2">
                         <Trophy className="w-6 h-6 text-poster-deepred" /> GC LEADERBOARD
@@ -843,6 +965,7 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
                       ))}
                     </div>
                   )}
+                  </div>
                 </div>
               )}
 
@@ -990,7 +1113,7 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
                 <div className="space-y-5">
                   <div className="paper-surface border-2 border-poster-ink shadow-hard-lg rounded-[26px_8px_26px_8px] p-5 space-y-4">
                     <h2 className="font-bungee text-2xl flex items-center gap-2 border-b-2 border-poster-ink pb-3">
-                      <Shield className="w-6 h-6 text-poster-green" /> ANONYMOUS PERSONA
+                      <Building2 className="w-6 h-6 text-poster-deepred" /> YOUR PROFILE & OFFICE
                     </h2>
                     <OnboardingForm
                       mode="settings"
@@ -1001,6 +1124,12 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
                         avatarColor: profile.avatarColor,
                         moodTag: profile.moodTag,
                         bio: profile.bio,
+                        orgType: profile.orgType,
+                        organization: profile.organization,
+                        department: profile.department,
+                        interests: profile.interests,
+                        chatStyle: profile.chatStyle,
+                        preferredSlot: profile.preferredSlot,
                       }}
                       onSaved={refreshProfile}
                     />

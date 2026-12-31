@@ -1,12 +1,27 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, asc, eq, gt, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { directThreads, groupChats, groupMembers, messages, profiles } from '@/db/schema';
+import {
+  connectionPairs,
+  directThreads,
+  groupChats,
+  groupMembers,
+  messages,
+  pairCheckins,
+  profiles,
+} from '@/db/schema';
 import { getBlockedUserIds, getSessionAndProfile } from '@/lib/session';
 import { sendMessageSchema } from '@/lib/validators';
 import { generateId, sanitizePlainText } from '@/lib/security';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { DEFAULT_BURN_SECONDS, EPHEMERAL_TTL_HOURS, GC_SCORE_WEIGHTS, RATE_LIMITS } from '@/lib/constants';
+import {
+  computeCheckinPoints,
+  computeRewardTier,
+  isWithinPunctualSlot,
+  localDayKeyForOffset,
+  previousDayKey,
+} from '@/lib/matching';
 
 export async function GET(request: NextRequest) {
   const ctx = await getSessionAndProfile(request.headers);
@@ -250,6 +265,93 @@ export async function POST(request: NextRequest) {
       .update(directThreads)
       .set({ lastMessageAt: now })
       .where(eq(directThreads.id, threadId));
+
+    // Record automatic punctual check-in & streak reward if this thread belongs to a connected pair
+    const pairRows = await db
+      .select()
+      .from(connectionPairs)
+      .where(eq(connectionPairs.threadId, threadId))
+      .limit(1);
+
+    const pair = pairRows[0];
+    if (pair) {
+      const amA = pair.userAId === ctx.userId;
+      const dayKey = localDayKeyForOffset(now, pair.timezoneOffsetMin);
+      const isPunctualNow = isWithinPunctualSlot(now, pair.preferredSlot, pair.timezoneOffsetMin);
+
+      const existingCheckinRows = await db
+        .select()
+        .from(pairCheckins)
+        .where(and(eq(pairCheckins.pairId, pair.id), eq(pairCheckins.dayKey, dayKey)))
+        .limit(1);
+
+      let checkin = existingCheckinRows[0];
+      if (!checkin) {
+        const [inserted] = await db
+          .insert(pairCheckins)
+          .values({
+            id: generateId('chk'),
+            pairId: pair.id,
+            dayKey,
+            userAChatted: amA,
+            userBChatted: !amA,
+            wasPunctual: isPunctualNow,
+            pointsAwarded: 0,
+          })
+          .onConflictDoNothing()
+          .returning();
+        checkin = inserted;
+      }
+
+      if (checkin) {
+        const nextA = checkin.userAChatted || amA;
+        const nextB = checkin.userBChatted || !amA;
+        const nextPunctual = checkin.wasPunctual || isPunctualNow;
+
+        if (!checkin.completedAt && nextA && nextB) {
+          // Both partners showed up today! Award streak & punctual reward points.
+          const yesterday = previousDayKey(dayKey);
+          const nextStreak = pair.lastCheckinDay === yesterday ? pair.streakDays + 1 : 1;
+          const earned = computeCheckinPoints(nextStreak, nextPunctual);
+          const nextPoints = pair.pairPoints + earned;
+          const nextBest = Math.max(pair.bestStreak, nextStreak);
+          const nextTier = computeRewardTier(nextPoints, nextStreak);
+
+          await db
+            .update(pairCheckins)
+            .set({
+              userAChatted: true,
+              userBChatted: true,
+              wasPunctual: nextPunctual,
+              pointsAwarded: earned,
+              completedAt: now,
+            })
+            .where(eq(pairCheckins.id, checkin.id));
+
+          await db
+            .update(connectionPairs)
+            .set({
+              streakDays: nextStreak,
+              bestStreak: nextBest,
+              punctualDays: pair.punctualDays + (nextPunctual ? 1 : 0),
+              pairPoints: nextPoints,
+              rewardTier: nextTier.id,
+              lastCheckinDay: dayKey,
+              updatedAt: now,
+            })
+            .where(eq(connectionPairs.id, pair.id));
+        } else if (!checkin.completedAt) {
+          await db
+            .update(pairCheckins)
+            .set({
+              userAChatted: nextA,
+              userBChatted: nextB,
+              wasPunctual: nextPunctual,
+            })
+            .where(eq(pairCheckins.id, checkin.id));
+        }
+      }
+    }
   }
 
   return NextResponse.json(

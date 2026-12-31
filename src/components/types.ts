@@ -6,11 +6,93 @@ export interface PersonaDTO {
   avatarColor: string;
   moodTag: string;
   bio: string;
+  orgType?: string;
+  organization?: string;
+  department?: string;
+  interests?: string[];
+  chatStyle?: string;
+  preferredSlot?: string;
+  timezoneOffsetMin?: number;
+  profilePercent?: number;
+  profileMissing?: string[];
   locationOptIn: boolean;
   coarseLabel: string | null;
   onboardingDone: boolean;
   lastSeenAt: string;
   isOnline: boolean;
+}
+
+export interface RecommendationDTO {
+  peer: PersonaDTO;
+  matchScore: number;
+  sameOrg: boolean;
+  sharedInterests: string[];
+  sharedSlot: string;
+  reasons: string[];
+  inviteStatus: 'none' | 'pending' | 'connected' | 'declined';
+  myStatus: 'none' | 'pending' | 'accepted' | 'declined';
+  peerStatus: 'none' | 'pending' | 'accepted' | 'declined';
+}
+
+export interface RewardTierDTO {
+  id: string;
+  label: string;
+  minPoints: number;
+  minStreak: number;
+  badge: string;
+  perk: string;
+}
+
+export interface PairDTO {
+  id: string;
+  threadId: string;
+  sharedOrg: string;
+  preferredSlot: string;
+  slotLabel: string;
+  slotRange: string;
+  isSlotOpenNow: boolean;
+  matchScore: number;
+  streakDays: number;
+  bestStreak: number;
+  punctualDays: number;
+  pairPoints: number;
+  rewardTier: RewardTierDTO;
+  nextTier: RewardTierDTO | null;
+  today: {
+    dayKey: string;
+    iChatted: boolean;
+    peerChatted: boolean;
+    completed: boolean;
+    wasPunctual: boolean;
+    pointsAwarded: number;
+  };
+  thread: DirectThreadDTO | null;
+  peer: PersonaDTO | null;
+}
+
+export interface PairLeaderboardDTO {
+  rank: number;
+  id: string;
+  sharedOrg: string;
+  slotLabel: string;
+  streakDays: number;
+  punctualDays: number;
+  pairPoints: number;
+  rewardTier: RewardTierDTO;
+  memberA: {
+    userId: string;
+    displayName: string;
+    handle: string;
+    avatarMotif: string;
+    avatarColor: string;
+  } | null;
+  memberB: {
+    userId: string;
+    displayName: string;
+    handle: string;
+    avatarMotif: string;
+    avatarColor: string;
+  } | null;
 }
 
 export interface GroupDTO {

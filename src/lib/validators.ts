@@ -1,8 +1,20 @@
 import { z } from 'zod';
-import { AVATAR_MOTIFS, MOOD_TAGS, POSTER_COLORS, REPORT_REASONS } from './constants';
+import {
+  AVATAR_MOTIFS,
+  CHAT_STYLES,
+  INTEREST_TAGS,
+  MOOD_TAGS,
+  ORG_TYPES,
+  POSTER_COLORS,
+  PUNCTUAL_SLOTS,
+  REPORT_REASONS,
+} from './constants';
 
 const motifIds = AVATAR_MOTIFS.map((m) => m.id) as [string, ...string[]];
 const reasonIds = REPORT_REASONS.map((r) => r.id) as [string, ...string[]];
+const orgTypeIds = ORG_TYPES.map((o) => o.id) as [string, ...string[]];
+const chatStyleIds = CHAT_STYLES.map((c) => c.id) as [string, ...string[]];
+const slotIds = PUNCTUAL_SLOTS.map((s) => s.id) as [string, ...string[]];
 
 export const updateProfileSchema = z.object({
   handle: z
@@ -17,6 +29,21 @@ export const updateProfileSchema = z.object({
   avatarColor: z.enum(POSTER_COLORS as unknown as [string, ...string[]]),
   moodTag: z.enum(MOOD_TAGS as unknown as [string, ...string[]]),
   bio: z.string().trim().max(140).default(''),
+  orgType: z.enum(orgTypeIds).optional(),
+  organization: z.string().trim().max(64).optional(),
+  department: z.string().trim().max(48).optional(),
+  interests: z
+    .array(z.enum(INTEREST_TAGS as unknown as [string, ...string[]]))
+    .max(8)
+    .optional(),
+  chatStyle: z.enum(chatStyleIds).optional(),
+  preferredSlot: z.enum(slotIds).optional(),
+  timezoneOffsetMin: z.number().int().min(-720).max(840).optional(),
+});
+
+export const inviteActionSchema = z.object({
+  targetUserId: z.string().min(1).max(80),
+  action: z.enum(['accept', 'decline']),
 });
 
 export const toggleLocationSchema = z.object({

@@ -5,6 +5,7 @@ import { blocks, profiles } from '@/db/schema';
 import { getAuth } from './auth';
 import { AVATAR_MOTIFS, MOOD_TAGS, POSTER_COLORS } from './constants';
 import { generateAnonymousHandle } from './security';
+import { calculateProfileCompleteness, parseInterests } from './matching';
 
 export interface PublicPersona {
   userId: string;
@@ -14,6 +15,15 @@ export interface PublicPersona {
   avatarColor: string;
   moodTag: string;
   bio: string;
+  orgType: string;
+  organization: string;
+  department: string;
+  interests: string[];
+  chatStyle: string;
+  preferredSlot: string;
+  timezoneOffsetMin: number;
+  profilePercent: number;
+  profileMissing: string[];
   locationOptIn: boolean;
   coarseLabel: string | null;
   onboardingDone: boolean;
@@ -120,6 +130,15 @@ export function toPublicPersona(
   includeCoarseLabel = true
 ): PublicPersona {
   const isOnline = Date.now() - row.lastSeenAt.getTime() < 2 * 60 * 1000;
+  const interests = parseInterests(row.interests);
+  const completeness = calculateProfileCompleteness({
+    organization: row.organization,
+    department: row.department,
+    interests,
+    chatStyle: row.chatStyle,
+    preferredSlot: row.preferredSlot,
+  });
+
   return {
     userId: row.userId,
     handle: row.handle,
@@ -128,6 +147,15 @@ export function toPublicPersona(
     avatarColor: row.avatarColor,
     moodTag: row.moodTag,
     bio: row.bio,
+    orgType: row.orgType,
+    organization: row.organization,
+    department: row.department,
+    interests,
+    chatStyle: row.chatStyle,
+    preferredSlot: row.preferredSlot,
+    timezoneOffsetMin: row.timezoneOffsetMin,
+    profilePercent: completeness.percent,
+    profileMissing: completeness.missing,
     locationOptIn: row.locationOptIn,
     coarseLabel: includeCoarseLabel && row.locationOptIn ? row.coarseLabel : null,
     onboardingDone: row.onboardingDone,

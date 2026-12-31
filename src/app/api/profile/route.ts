@@ -5,6 +5,7 @@ import { profiles } from '@/db/schema';
 import { getSessionAndProfile, toPublicPersona } from '@/lib/session';
 import { updateProfileSchema } from '@/lib/validators';
 import { sanitizePlainText } from '@/lib/security';
+import { normalizeOrganization } from '@/lib/matching';
 
 export async function GET(request: NextRequest) {
   const ctx = await getSessionAndProfile(request.headers);
@@ -13,7 +14,6 @@ export async function GET(request: NextRequest) {
   }
   return NextResponse.json({
     profile: toPublicPersona(ctx.profile, true),
-    // Real Google email is never shared with anyone else; shown only to the account owner as verified status
     verifiedGoogle: true,
   });
 }
@@ -53,6 +53,15 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: 'That handle is already taken.' }, { status: 409 });
   }
 
+  const cleanOrg =
+    data.organization !== undefined
+      ? sanitizePlainText(data.organization, 64)
+      : ctx.profile.organization;
+  const cleanDept =
+    data.department !== undefined
+      ? sanitizePlainText(data.department, 48)
+      : ctx.profile.department;
+
   const [updated] = await db
     .update(profiles)
     .set({
@@ -62,6 +71,18 @@ export async function PATCH(request: NextRequest) {
       avatarColor: data.avatarColor,
       moodTag: data.moodTag,
       bio: sanitizePlainText(data.bio, 140),
+      orgType: data.orgType ?? ctx.profile.orgType,
+      organization: cleanOrg,
+      organizationKey: normalizeOrganization(cleanOrg),
+      department: cleanDept,
+      interests:
+        data.interests !== undefined
+          ? JSON.stringify(Array.from(new Set(data.interests)))
+          : ctx.profile.interests,
+      chatStyle: data.chatStyle ?? ctx.profile.chatStyle,
+      preferredSlot: data.preferredSlot ?? ctx.profile.preferredSlot,
+      timezoneOffsetMin: data.timezoneOffsetMin ?? ctx.profile.timezoneOffsetMin,
+      profileUpdatedAt: new Date(),
       onboardingDone: true,
       updatedAt: new Date(),
     })

@@ -77,6 +77,18 @@ export const profiles = pgTable(
     avatarColor: text('avatar_color').notNull().default('#F2A33A'),
     moodTag: text('mood_tag').notNull().default('Late Night Talk'),
     bio: text('bio').notNull().default(''),
+    // --- Campus / Office / Behavioral Matching Fields ---
+    orgType: text('org_type').notNull().default('office'), // office | campus | community
+    organization: text('organization').notNull().default(''),
+    organizationKey: text('organization_key').notNull().default(''), // normalized lowercase for matching
+    department: text('department').notNull().default(''),
+    interests: text('interests').notNull().default('[]'), // JSON string[] of INTEREST_TAGS
+    chatStyle: text('chat_style').notNull().default('daily_checkin'),
+    preferredSlot: text('preferred_slot').notNull().default('evening_unwind'),
+    // Offset in minutes east of UTC (default +330 = IST)
+    timezoneOffsetMin: integer('timezone_offset_min').notNull().default(330),
+    profileUpdatedAt: timestamp('profile_updated_at'),
+    // --- Coarse Location (opt-in) ---
     locationOptIn: boolean('location_opt_in').notNull().default(false),
     // HMAC-SHA256 hash of coarse city/region (~11km cell). Never raw GPS.
     coarseCellHash: text('coarse_cell_hash'),
@@ -90,6 +102,7 @@ export const profiles = pgTable(
   (table) => ({
     coarseCellIdx: index('profiles_coarse_cell_idx').on(table.coarseCellHash),
     lastSeenIdx: index('profiles_last_seen_idx').on(table.lastSeenAt),
+    orgKeyIdx: index('profiles_org_key_idx').on(table.organizationKey),
   })
 );
 
@@ -288,3 +301,86 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
   count: integer('count').notNull().default(1),
   resetAt: timestamp('reset_at').notNull(),
 });
+
+// --- Campus / Office Mutual Connection Invites & Punctual Reward Pairs ---
+
+export const connectionInvites = pgTable(
+  'connection_invites',
+  {
+    id: text('id').primaryKey(),
+    userAId: text('user_a_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    userBId: text('user_b_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    userAStatus: text('user_a_status').notNull().default('pending'), // pending | accepted | declined
+    userBStatus: text('user_b_status').notNull().default('pending'),
+    matchScore: integer('match_score').notNull().default(0),
+    matchReasons: text('match_reasons').notNull().default('[]'), // JSON string[]
+    sharedOrg: text('shared_org').notNull().default(''),
+    sharedSlot: text('shared_slot').notNull().default('evening_unwind'),
+    status: text('status').notNull().default('pending'), // pending | connected | declined
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (table) => ({
+    pairIdx: uniqueIndex('ci_pair_idx').on(table.userAId, table.userBId),
+    userAIdx: index('ci_user_a_idx').on(table.userAId),
+    userBIdx: index('ci_user_b_idx').on(table.userBId),
+  })
+);
+
+export const connectionPairs = pgTable(
+  'connection_pairs',
+  {
+    id: text('id').primaryKey(),
+    userAId: text('user_a_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    userBId: text('user_b_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => directThreads.id, { onDelete: 'cascade' }),
+    sharedOrg: text('shared_org').notNull().default(''),
+    preferredSlot: text('preferred_slot').notNull().default('evening_unwind'),
+    timezoneOffsetMin: integer('timezone_offset_min').notNull().default(330),
+    matchScore: integer('match_score').notNull().default(0),
+    streakDays: integer('streak_days').notNull().default(0),
+    bestStreak: integer('best_streak').notNull().default(0),
+    punctualDays: integer('punctual_days').notNull().default(0),
+    pairPoints: integer('pair_points').notNull().default(0),
+    rewardTier: text('reward_tier').notNull().default('spark'),
+    lastCheckinDay: text('last_checkin_day'), // YYYY-MM-DD in pair local timezone
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+    updatedAt: timestamp('updated_at').notNull().defaultNow(),
+  },
+  (table) => ({
+    pairIdx: uniqueIndex('cp_pair_idx').on(table.userAId, table.userBId),
+    leaderboardIdx: index('cp_points_idx').on(table.pairPoints),
+    streakIdx: index('cp_streak_idx').on(table.streakDays),
+  })
+);
+
+export const pairCheckins = pgTable(
+  'pair_checkins',
+  {
+    id: text('id').primaryKey(),
+    pairId: text('pair_id')
+      .notNull()
+      .references(() => connectionPairs.id, { onDelete: 'cascade' }),
+    dayKey: text('day_key').notNull(), // YYYY-MM-DD in pair local timezone
+    userAChatted: boolean('user_a_chatted').notNull().default(false),
+    userBChatted: boolean('user_b_chatted').notNull().default(false),
+    wasPunctual: boolean('was_punctual').notNull().default(false),
+    pointsAwarded: integer('points_awarded').notNull().default(0),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => ({
+    uniqPairDay: uniqueIndex('pc_pair_day_idx').on(table.pairId, table.dayKey),
+  })
+);
+
