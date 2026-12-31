@@ -31,11 +31,13 @@ type TabKey = 'strangers' | 'groups' | 'leaderboard' | 'nearby' | 'safety';
 interface MeetiourWorkspaceProps {
   initialProfile: PersonaDTO;
   initialTab?: string;
+  initialJoinCode?: string;
 }
 
 export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
   initialProfile,
   initialTab,
+  initialJoinCode,
 }) => {
   const router = useRouter();
   const validTabs: TabKey[] = ['strangers', 'groups', 'leaderboard', 'nearby', 'safety'];
@@ -227,6 +229,14 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
       setActiveDirect(null);
     }
   };
+
+  useEffect(() => {
+    const code = initialJoinCode?.trim().toUpperCase();
+    if (!code || code.length < 6) return;
+    setTab('groups');
+    handleJoinGroup(undefined, code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialJoinCode]);
 
   const handleBoost = async (groupId: string) => {
     const res = await fetch(`/api/groups/${groupId}/boost`, { method: 'POST' });
@@ -439,6 +449,7 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
               threadType="group"
               group={activeGroup}
               onBack={() => setActiveGroup(null)}
+              onStartDirect={handleStartDirectWith}
               onChanged={() => {
                 refreshGroups();
                 refreshLeaderboard();

@@ -11,10 +11,13 @@ import {
   Copy,
   Check,
   LogOut,
+  Users,
+  Share2,
+  X,
 } from 'lucide-react';
 import { PersonaAvatar } from './PosterMotifs';
 import { SafetyModal } from './SafetyModal';
-import { DirectThreadDTO, GroupDTO, MessageDTO } from './types';
+import { DirectThreadDTO, GroupDTO, MessageDTO, PersonaDTO } from './types';
 
 interface ChatThreadPaneProps {
   threadType: 'group' | 'direct';
@@ -22,6 +25,7 @@ interface ChatThreadPaneProps {
   direct?: DirectThreadDTO;
   onBack: () => void;
   onChanged: () => void;
+  onStartDirect?: (userId: string) => void;
 }
 
 export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
@@ -30,6 +34,7 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
   direct,
   onBack,
   onChanged,
+  onStartDirect,
 }) => {
   const threadId = threadType === 'group' ? group?.id ?? '' : direct?.id ?? '';
   const [messages, setMessages] = useState<MessageDTO[]>([]);
@@ -38,10 +43,28 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
   const [burnOnRead, setBurnOnRead] = useState(Boolean(direct?.burnOnRead));
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [boosting, setBoosting] = useState(false);
   const [boostedToday, setBoostedToday] = useState(Boolean(group?.boostedToday));
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [members, setMembers] = useState<(PersonaDTO & { role: string })[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  const loadMembers = useCallback(async () => {
+    if (threadType !== 'group' || !threadId) return;
+    setMembersLoading(true);
+    try {
+      const res = await fetch(`/api/groups/${threadId}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setMembers(data.members ?? []);
+      }
+    } finally {
+      setMembersLoading(false);
+    }
+  }, [threadType, threadId]);
 
   useEffect(() => {
     setBurnOnRead(Boolean(direct?.burnOnRead));
@@ -170,6 +193,18 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
     }
   };
 
+  const copyShareLink = async () => {
+    if (!group?.inviteCode || typeof window === 'undefined') return;
+    const url = `${window.location.origin}/app?join=${encodeURIComponent(group.inviteCode)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
   const title =
     threadType === 'group'
       ? group?.name ?? 'Group Chat'
@@ -230,14 +265,41 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
             </button>
           )}
           {threadType === 'group' && group?.inviteCode && (
+            <>
+              <button
+                type="button"
+                onClick={copyInvite}
+                className="poster-btn px-2.5 py-1.5 bg-white rounded-[8px_2px_8px_2px] font-mono text-[11px] font-bold flex items-center gap-1"
+                title="Copy invite code"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-poster-green" /> : <Copy className="w-3.5 h-3.5" />}
+                {group.inviteCode}
+              </button>
+              <button
+                type="button"
+                onClick={copyShareLink}
+                className="poster-btn p-1.5 bg-white rounded-[8px_2px_8px_2px]"
+                title={linkCopied ? 'Invite link copied!' : 'Copy shareable invite link'}
+              >
+                {linkCopied ? (
+                  <Check className="w-4 h-4 text-poster-green" />
+                ) : (
+                  <Share2 className="w-4 h-4" />
+                )}
+              </button>
+            </>
+          )}
+          {threadType === 'group' && (
             <button
               type="button"
-              onClick={copyInvite}
-              className="poster-btn px-2.5 py-1.5 bg-white rounded-[8px_2px_8px_2px] font-mono text-[11px] font-bold flex items-center gap-1"
-              title="Copy invite code"
+              onClick={() => {
+                setMembersOpen(true);
+                loadMembers();
+              }}
+              className="poster-btn p-1.5 bg-white rounded-[8px_2px_8px_2px]"
+              title="View GC members"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-poster-green" /> : <Copy className="w-3.5 h-3.5" />}
-              {group.inviteCode}
+              <Users className="w-4 h-4" />
             </button>
           )}
           {threadType === 'direct' && (
@@ -380,6 +442,83 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
           onBack();
         }}
       />
+
+      {membersOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-poster-ink/75 p-4">
+          <div className="w-full max-w-md paper-surface border-2 border-poster-ink shadow-hard-xl rounded-[24px_8px_24px_8px] p-5 relative max-h-[82vh] flex flex-col">
+            <button
+              type="button"
+              onClick={() => setMembersOpen(false)}
+              className="poster-btn absolute top-3.5 right-3.5 p-1.5 bg-white hover:bg-poster-red hover:text-white rounded-[8px_2px_8px_2px]"
+              aria-label="Close members list"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2 border-b-2 border-poster-ink pb-3 mb-3 pr-8">
+              <Users className="w-5 h-5 text-poster-deepred" />
+              <div>
+                <p className="font-mono text-[10px] font-bold uppercase text-poster-deepred">
+                  Anonymous Roster
+                </p>
+                <h3 className="font-bungee text-base truncate">{title}</h3>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {membersLoading ? (
+                <p className="font-mono text-xs text-poster-ink/70 py-6 text-center">
+                  Loading members...
+                </p>
+              ) : members.length === 0 ? (
+                <p className="font-mono text-xs text-poster-ink/70 py-6 text-center">
+                  No members found.
+                </p>
+              ) : (
+                members.map((m) => (
+                  <div
+                    key={m.userId}
+                    className="paper-card p-2.5 rounded-[12px_4px_12px_4px] flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <PersonaAvatar
+                        motif={m.avatarMotif}
+                        color={m.avatarColor}
+                        size="sm"
+                        online={m.isOnline}
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bungee text-xs truncate">
+                          {m.displayName}
+                          {m.role === 'owner' && (
+                            <span className="ml-1.5 bg-poster-yellow border border-poster-ink px-1 py-0.5 font-mono text-[9px] rounded-sm">
+                              HOST
+                            </span>
+                          )}
+                        </p>
+                        <p className="font-mono text-[10px] text-poster-deepred truncate">
+                          @{m.handle} · {m.moodTag}
+                        </p>
+                      </div>
+                    </div>
+                    {onStartDirect && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMembersOpen(false);
+                          onStartDirect(m.userId);
+                        }}
+                        className="poster-btn px-2.5 py-1 bg-poster-yellow font-bungee text-[10px] rounded-[8px_2px_8px_2px] shrink-0"
+                      >
+                        WAVE
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

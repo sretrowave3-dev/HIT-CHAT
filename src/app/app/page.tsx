@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export default async function AppPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; join?: string }>;
 }) {
   if (!(await hasOwnerAccess())) {
     redirect('/login');
@@ -30,6 +30,7 @@ export default async function AppPage({
     <MeetiourWorkspace
       initialProfile={toPublicPersona(ctx.profile, true)}
       initialTab={params.tab}
+      initialJoinCode={params.join}
     />
   );
 }
