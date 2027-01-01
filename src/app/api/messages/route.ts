@@ -22,6 +22,7 @@ import {
   localDayKeyForOffset,
   previousDayKey,
 } from '@/lib/matching';
+import { groupCache, messageCache, presenceCache, profileCache } from '@/lib/cache';
 
 export async function GET(request: NextRequest) {
   const ctx = await getSessionAndProfile(request.headers);
@@ -39,17 +40,26 @@ export async function GET(request: NextRequest) {
 
   const db = getDb();
   const now = new Date();
+  presenceCache.touch(ctx.userId, threadId);
 
-  // Authorization check
+  // Authorization check (uses membership RAM cache for fast group reads)
   if (threadType === 'group') {
-    const member = await db
-      .select({ userId: groupMembers.userId })
-      .from(groupMembers)
-      .where(and(eq(groupMembers.groupId, threadId), eq(groupMembers.userId, ctx.userId)))
-      .limit(1);
-
-    if (member.length === 0) {
+    const cachedMember = groupCache.getMembership(threadId, ctx.userId);
+    if (cachedMember === false) {
       return NextResponse.json({ error: 'Join this GC to read messages.' }, { status: 403 });
+    }
+    if (cachedMember === null) {
+      const member = await db
+        .select({ userId: groupMembers.userId })
+        .from(groupMembers)
+        .where(and(eq(groupMembers.groupId, threadId), eq(groupMembers.userId, ctx.userId)))
+        .limit(1);
+
+      const isMem = member.length > 0;
+      groupCache.setMembership(threadId, ctx.userId, isMem);
+      if (!isMem) {
+        return NextResponse.json({ error: 'Join this GC to read messages.' }, { status: 403 });
+      }
     }
   } else {
     const thread = await db
@@ -88,7 +98,35 @@ export async function GET(request: NextRequest) {
       );
   }
 
-  // Opportunistic ephemeral sweep for this thread
+  const blockedIds = await getBlockedUserIds(ctx.userId);
+  const cachedThread = messageCache.getThread(threadType, threadId);
+  if (cachedThread) {
+    const filtered = cachedThread.filter((m) => !blockedIds.has(m.senderId));
+    return NextResponse.json(
+      {
+        messages: filtered.map((m) => ({
+          id: m.id,
+          threadType: m.threadType,
+          threadId: m.threadId,
+          senderId: m.senderId,
+          isMine: m.senderId === ctx.userId,
+          senderHandle: m.senderHandle,
+          senderName: m.senderName,
+          senderMotif: m.senderMotif,
+          senderColor: m.senderColor,
+          body: m.body,
+          burnSeconds: m.burnSeconds,
+          expiresAt: m.expiresAt,
+          readByOther: Boolean(m.readByOtherAt),
+          createdAt: m.createdAt,
+        })),
+        cache: 'HIT',
+      },
+      { headers: { 'X-Cache': 'HIT' } }
+    );
+  }
+
+  // Cache MISS: sweep expired rows for this thread and load from Neon/Postgres
   await db
     .delete(messages)
     .where(
@@ -99,7 +137,6 @@ export async function GET(request: NextRequest) {
       )
     );
 
-  const blockedIds = await getBlockedUserIds(ctx.userId);
   const rows = await db
     .select()
     .from(messages)
@@ -113,46 +150,69 @@ export async function GET(request: NextRequest) {
     .orderBy(asc(messages.createdAt))
     .limit(120);
 
-  const visibleRows = rows.filter((r) => !blockedIds.has(r.senderId));
-  const senderIds = Array.from(new Set(visibleRows.map((r) => r.senderId)));
+  const senderIds = Array.from(new Set(rows.map((r) => r.senderId)));
+  const missingSenderIds = senderIds.filter((id) => !profileCache.getProfile(id));
 
-  const senderProfiles =
-    senderIds.length > 0
-      ? await db
-          .select({
-            userId: profiles.userId,
-            handle: profiles.handle,
-            displayName: profiles.displayName,
-            avatarMotif: profiles.avatarMotif,
-            avatarColor: profiles.avatarColor,
-          })
-          .from(profiles)
-          .where(inArray(profiles.userId, senderIds))
-      : [];
+  if (missingSenderIds.length > 0) {
+    const fetchedProfiles = await db
+      .select({
+        userId: profiles.userId,
+        handle: profiles.handle,
+        displayName: profiles.displayName,
+        avatarMotif: profiles.avatarMotif,
+        avatarColor: profiles.avatarColor,
+      })
+      .from(profiles)
+      .where(inArray(profiles.userId, missingSenderIds));
+    for (const p of fetchedProfiles) {
+      profileCache.setProfile(p);
+    }
+  }
 
-  const senderMap = new Map(senderProfiles.map((p) => [p.userId, p]));
+  const normalized = rows.map((m) => {
+    const sender = profileCache.getProfile(m.senderId);
+    return {
+      id: m.id,
+      threadType: m.threadType as 'group' | 'direct',
+      threadId: m.threadId,
+      senderId: m.senderId,
+      senderHandle: sender?.handle ?? 'stranger',
+      senderName: sender?.displayName ?? 'Stranger',
+      senderMotif: sender?.avatarMotif ?? 'lotus',
+      senderColor: sender?.avatarColor ?? '#F2A33A',
+      body: m.body,
+      burnSeconds: m.burnSeconds,
+      expiresAt: m.expiresAt.toISOString(),
+      readByOtherAt: m.readByOtherAt ? m.readByOtherAt.toISOString() : null,
+      createdAt: m.createdAt.toISOString(),
+    };
+  });
 
-  return NextResponse.json({
-    messages: visibleRows.map((m) => {
-      const sender = senderMap.get(m.senderId);
-      return {
+  messageCache.setThread(threadType, threadId, normalized);
+
+  const visible = normalized.filter((m) => !blockedIds.has(m.senderId));
+  return NextResponse.json(
+    {
+      messages: visible.map((m) => ({
         id: m.id,
         threadType: m.threadType,
         threadId: m.threadId,
         senderId: m.senderId,
         isMine: m.senderId === ctx.userId,
-        senderHandle: sender?.handle ?? 'stranger',
-        senderName: sender?.displayName ?? 'Stranger',
-        senderMotif: sender?.avatarMotif ?? 'lotus',
-        senderColor: sender?.avatarColor ?? '#F2A33A',
+        senderHandle: m.senderHandle,
+        senderName: m.senderName,
+        senderMotif: m.senderMotif,
+        senderColor: m.senderColor,
         body: m.body,
         burnSeconds: m.burnSeconds,
-        expiresAt: m.expiresAt.toISOString(),
+        expiresAt: m.expiresAt,
         readByOther: Boolean(m.readByOtherAt),
-        createdAt: m.createdAt.toISOString(),
-      };
-    }),
-  });
+        createdAt: m.createdAt,
+      })),
+      cache: 'MISS',
+    },
+    { headers: { 'X-Cache': 'MISS' } }
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -354,25 +414,39 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return NextResponse.json(
-    {
-      message: {
-        id: created.id,
-        threadType: created.threadType,
-        threadId: created.threadId,
-        senderId: ctx.userId,
-        isMine: true,
-        senderHandle: ctx.profile.handle,
-        senderName: ctx.profile.displayName,
-        senderMotif: ctx.profile.avatarMotif,
-        senderColor: ctx.profile.avatarColor,
-        body: created.body,
-        burnSeconds: created.burnSeconds,
-        expiresAt: created.expiresAt.toISOString(),
-        readByOther: false,
-        createdAt: created.createdAt.toISOString(),
-      },
-    },
-    { status: 201 }
-  );
+  const responseMsg = {
+    id: created.id,
+    threadType: created.threadType as 'group' | 'direct',
+    threadId: created.threadId,
+    senderId: ctx.userId,
+    isMine: true,
+    senderHandle: ctx.profile.handle,
+    senderName: ctx.profile.displayName,
+    senderMotif: ctx.profile.avatarMotif,
+    senderColor: ctx.profile.avatarColor,
+    body: created.body,
+    burnSeconds: created.burnSeconds,
+    expiresAt: created.expiresAt.toISOString(),
+    readByOther: false,
+    createdAt: created.createdAt.toISOString(),
+  };
+
+  messageCache.append({
+    id: responseMsg.id,
+    threadType: responseMsg.threadType,
+    threadId: responseMsg.threadId,
+    senderId: responseMsg.senderId,
+    senderHandle: responseMsg.senderHandle,
+    senderName: responseMsg.senderName,
+    senderMotif: responseMsg.senderMotif,
+    senderColor: responseMsg.senderColor,
+    body: responseMsg.body,
+    burnSeconds: responseMsg.burnSeconds,
+    expiresAt: responseMsg.expiresAt,
+    readByOtherAt: null,
+    createdAt: responseMsg.createdAt,
+  });
+  presenceCache.touch(ctx.userId, threadId);
+
+  return NextResponse.json({ message: responseMsg }, { status: 201 });
 }

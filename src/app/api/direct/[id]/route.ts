@@ -4,6 +4,7 @@ import { getDb } from '@/db';
 import { directThreads, messages } from '@/db/schema';
 import { getSessionAndProfile } from '@/lib/session';
 import { toggleBurnSchema } from '@/lib/validators';
+import { messageCache } from '@/lib/cache';
 
 export async function PATCH(
   request: NextRequest,
@@ -84,6 +85,8 @@ export async function DELETE(
     .update(directThreads)
     .set({ status: 'ended', lastMessageAt: new Date() })
     .where(eq(directThreads.id, id));
+
+  messageCache.invalidate('direct', id);
 
   return NextResponse.json({ shredded: true });
 }

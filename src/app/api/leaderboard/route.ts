@@ -4,6 +4,7 @@ import { getDb, hasDatabaseUrl } from '@/db';
 import { groupBoosts, groupChats, groupMembers } from '@/db/schema';
 import { getSessionAndProfile } from '@/lib/session';
 import { utcDayKey } from '@/lib/security';
+import { groupCache } from '@/lib/cache';
 
 export async function GET(request: NextRequest) {
   if (!hasDatabaseUrl()) {
@@ -26,29 +27,53 @@ export async function GET(request: NextRequest) {
       ? groupChats.scoreAllTime
       : groupChats.scoreWeekly;
 
-  const rows = await db
-    .select({
-      id: groupChats.id,
-      slug: groupChats.slug,
-      name: groupChats.name,
-      description: groupChats.description,
-      topicTag: groupChats.topicTag,
-      coverMotif: groupChats.coverMotif,
-      coverColor: groupChats.coverColor,
-      coarseLabel: groupChats.coarseLabel,
-      scoreDaily: groupChats.scoreDaily,
-      scoreWeekly: groupChats.scoreWeekly,
-      scoreAllTime: groupChats.scoreAllTime,
-      boostCount: groupChats.boostCount,
-      messageCount: groupChats.messageCount,
-      memberCount: groupChats.memberCount,
-      streakDays: groupChats.streakDays,
-      lastActivityAt: groupChats.lastActivityAt,
-    })
-    .from(groupChats)
-    .where(and(eq(groupChats.isPublic, true), eq(groupChats.isActive, true)))
-    .orderBy(desc(orderColumn), desc(groupChats.boostCount))
-    .limit(25);
+  let rows = groupCache.getLeaderboard<
+    {
+      id: string;
+      slug: string;
+      name: string;
+      description: string;
+      topicTag: string;
+      coverMotif: string;
+      coverColor: string;
+      coarseLabel: string | null;
+      scoreDaily: number;
+      scoreWeekly: number;
+      scoreAllTime: number;
+      boostCount: number;
+      messageCount: number;
+      memberCount: number;
+      streakDays: number;
+      lastActivityAt: Date;
+    }[]
+  >(period);
+
+  if (!rows) {
+    rows = await db
+      .select({
+        id: groupChats.id,
+        slug: groupChats.slug,
+        name: groupChats.name,
+        description: groupChats.description,
+        topicTag: groupChats.topicTag,
+        coverMotif: groupChats.coverMotif,
+        coverColor: groupChats.coverColor,
+        coarseLabel: groupChats.coarseLabel,
+        scoreDaily: groupChats.scoreDaily,
+        scoreWeekly: groupChats.scoreWeekly,
+        scoreAllTime: groupChats.scoreAllTime,
+        boostCount: groupChats.boostCount,
+        messageCount: groupChats.messageCount,
+        memberCount: groupChats.memberCount,
+        streakDays: groupChats.streakDays,
+        lastActivityAt: groupChats.lastActivityAt,
+      })
+      .from(groupChats)
+      .where(and(eq(groupChats.isPublic, true), eq(groupChats.isActive, true)))
+      .orderBy(desc(orderColumn), desc(groupChats.boostCount))
+      .limit(25);
+    groupCache.setLeaderboard(period, rows);
+  }
 
   let joinedSet = new Set<string>();
   let boostedSet = new Set<string>();

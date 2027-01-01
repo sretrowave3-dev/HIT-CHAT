@@ -2,12 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "npm install",
-  "buildCommand": "npm run build",
-  "schedules": {
-    "ephemeral-cleanup": {
-      "schedule": "0 3 * * *",
-      "path": "/api/cron/cleanup",
-      "requestMethod": "GET"
-    }
-  }
+  "buildCommand": "npm run build"
 }

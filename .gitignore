@@ -39,3 +39,7 @@ Thumbs.db
 .vscode/
 .idea/
 .neon
+
+# Local laptop self-host encrypted media & runtime state
+data/
+

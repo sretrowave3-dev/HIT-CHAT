@@ -14,15 +14,28 @@ import {
   Users,
   Share2,
   X,
+  Video,
+  Paperclip,
+  Zap,
 } from 'lucide-react';
 import { PersonaAvatar } from './PosterMotifs';
 import { SafetyModal } from './SafetyModal';
+import { EncryptedMediaCard } from './EncryptedMediaCard';
+import { VideoCallModal } from './VideoCallModal';
+import { clientChatCache } from '@/lib/cache/client-cache';
+import {
+  encodeMediaMessageBody,
+  encryptMediaBytes,
+  MAX_ENCRYPTED_MEDIA_BYTES,
+  parseMediaMessageBody,
+} from '@/lib/crypto/media-e2ee';
 import { DirectThreadDTO, GroupDTO, MessageDTO, PersonaDTO } from './types';
 
 interface ChatThreadPaneProps {
   threadType: 'group' | 'direct';
   group?: GroupDTO;
   direct?: DirectThreadDTO;
+  myUserId?: string;
   onBack: () => void;
   onChanged: () => void;
   onStartDirect?: (userId: string) => void;
@@ -32,14 +45,17 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
   threadType,
   group,
   direct,
+  myUserId,
   onBack,
   onChanged,
   onStartDirect,
 }) => {
   const threadId = threadType === 'group' ? group?.id ?? '' : direct?.id ?? '';
+  const cacheKey = `${threadType}:${threadId}`;
   const [messages, setMessages] = useState<MessageDTO[]>([]);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [burnOnRead, setBurnOnRead] = useState(Boolean(direct?.burnOnRead));
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -47,10 +63,14 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
   const [boosting, setBoosting] = useState(false);
   const [boostedToday, setBoostedToday] = useState(Boolean(group?.boostedToday));
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(false);
+  const [cacheState, setCacheState] = useState<'RAM' | 'HIT' | 'MISS' | 'LIVE'>('RAM');
   const [membersOpen, setMembersOpen] = useState(false);
   const [members, setMembers] = useState<(PersonaDTO & { role: string })[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
 
   const loadMembers = useCallback(async () => {
     if (threadType !== 'group' || !threadId) return;
@@ -80,22 +100,95 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
       );
       if (res.ok) {
         const data = await res.json();
-        setMessages(data.messages ?? []);
+        const nextMsgs: MessageDTO[] = data.messages ?? [];
+        setMessages(nextMsgs);
+        clientChatCache.set(cacheKey, nextMsgs);
+        if (data.cache === 'HIT' || data.cache === 'MISS') {
+          setCacheState((prev) => (prev === 'LIVE' ? 'LIVE' : data.cache));
+        }
       }
     } catch {
       // Quiet retry on next poll
     }
-  }, [threadType, threadId]);
+  }, [threadType, threadId, cacheKey]);
 
+  // 0ms instant paint from browser RAM/session cache + laptop WebSocket push + fallback poll
   useEffect(() => {
+    if (!threadId) return;
+    const warm = clientChatCache.get<MessageDTO[]>(cacheKey);
+    if (warm && warm.length > 0) {
+      setMessages(warm);
+      setCacheState('RAM');
+    }
+
     fetchMessages();
+
+    let ws: WebSocket | null = null;
+    try {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(
+        `${proto}//${window.location.host}/ws/realtime${myUserId ? `?userId=${encodeURIComponent(myUserId)}` : ''}`
+      );
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ type: 'join', threadId }));
+        setCacheState('LIVE');
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const pkt = JSON.parse(evt.data);
+          if (pkt.type === 'chat:new' && pkt.threadId === threadId) {
+            fetchMessages();
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+      ws.onerror = () => {
+        // Fallback polling continues seamlessly
+      };
+      wsRef.current = ws;
+    } catch {
+      // Fallback polling continues seamlessly
+    }
+
     const timer = setInterval(fetchMessages, 2500);
-    return () => clearInterval(timer);
-  }, [fetchMessages]);
+    return () => {
+      clearInterval(timer);
+      ws?.close();
+      wsRef.current = null;
+    };
+  }, [fetchMessages, threadId, cacheKey, myUserId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
+
+  const sendPayloadBody = async (bodyToSend: string): Promise<boolean> => {
+    const res = await fetch('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        threadType,
+        threadId,
+        body: bodyToSend,
+        burnOnRead: threadType === 'direct' ? burnOnRead : false,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setError(data.error ?? 'Message failed.');
+      return false;
+    }
+    setMessages((prev) => {
+      const updated = [...prev, data.message];
+      clientChatCache.set(cacheKey, updated);
+      return updated;
+    });
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'chat:new', threadId }));
+    }
+    return true;
+  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -105,28 +198,57 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
     setError(null);
     setText('');
     try {
-      const res = await fetch('/api/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          threadType,
-          threadId,
-          body: trimmed,
-          burnOnRead: threadType === 'direct' ? burnOnRead : false,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? 'Message failed.');
-        setText(trimmed);
-      } else {
-        setMessages((prev) => [...prev, data.message]);
-      }
+      const ok = await sendPayloadBody(trimmed);
+      if (!ok) setText(trimmed);
     } catch {
       setError('Network error sending message.');
       setText(trimmed);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleEncryptedFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_ENCRYPTED_MEDIA_BYTES) {
+      setError('File must be 15 MB or smaller.');
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      const plainBytes = await file.arrayBuffer();
+      const { ciphertext, iv, key, sha256 } = await encryptMediaBytes(plainBytes);
+
+      const form = new FormData();
+      form.append('file', new Blob([ciphertext], { type: 'application/octet-stream' }), 'cipher.enc');
+      form.append('threadType', threadType);
+      form.append('threadId', threadId);
+      form.append('sha256', sha256);
+
+      const uploadRes = await fetch('/api/media/upload', { method: 'POST', body: form });
+      const uploadData = await uploadRes.json();
+      if (!uploadRes.ok) {
+        throw new Error(uploadData.error ?? 'Encrypted upload failed.');
+      }
+
+      const encoded = encodeMediaMessageBody({
+        id: uploadData.id,
+        name: file.name.slice(0, 80),
+        mimeType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+        iv,
+        key,
+        sha256,
+      });
+
+      await sendPayloadBody(encoded);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to encrypt & upload file.');
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -146,6 +268,7 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
     if (!confirm('Permanently shred all messages and end this stranger chat?')) return;
     const res = await fetch(`/api/direct/${threadId}`, { method: 'DELETE' });
     if (res.ok) {
+      clientChatCache.remove(cacheKey);
       onChanged();
       onBack();
     }
@@ -306,6 +429,15 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
             <>
               <button
                 type="button"
+                onClick={() => setVideoOpen(true)}
+                className="poster-btn px-2.5 py-1.5 bg-poster-cobalt text-white rounded-[8px_2px_8px_2px] font-mono text-[10px] font-bold flex items-center gap-1"
+                title="Start motion-gated P2P video call"
+              >
+                <Video className="w-3.5 h-3.5" />
+                CALL
+              </button>
+              <button
+                type="button"
                 onClick={handleToggleBurn}
                 className={`poster-btn px-2.5 py-1.5 rounded-[8px_2px_8px_2px] font-mono text-[10px] font-bold flex items-center gap-1 ${
                   burnOnRead ? 'bg-poster-ink text-poster-yellow' : 'bg-white text-poster-ink'
@@ -348,9 +480,12 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
-        <div className="text-center">
+        <div className="text-center flex items-center justify-center gap-2 flex-wrap">
           <span className="inline-block bg-poster-cream border border-poster-ink px-3 py-1 rounded-full font-mono text-[10px] font-bold text-poster-ink/80">
-            🔒 Ephemeral · Messages auto-delete after 24h · Never share real phone/email
+            🔒 Ephemeral · AES-256-GCM Media · 24h auto-expire
+          </span>
+          <span className="inline-flex items-center gap-1 bg-poster-ink text-poster-yellow px-2.5 py-1 rounded-full font-mono text-[10px] font-bold">
+            <Zap className="w-3 h-3" /> {cacheState}
           </span>
         </div>
 
@@ -358,46 +493,53 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
           <div className="paper-card p-6 rounded-[18px_6px_18px_6px] text-center max-w-sm mx-auto mt-6">
             <p className="font-bungee text-sm">BREAK THE ICE</p>
             <p className="text-xs text-poster-ink/75 mt-1">
-              Say hi, drop your current mood song, or share what&apos;s keeping you up tonight.
+              Say hi, share an encrypted photo/voice clip, or start a motion-gated video call.
             </p>
           </div>
         )}
 
-        {messages.map((m) => (
-          <div
-            key={m.id}
-            className={`flex items-end gap-2 ${m.isMine ? 'justify-end' : 'justify-start'}`}
-          >
-            {!m.isMine && (
-              <PersonaAvatar motif={m.senderMotif} color={m.senderColor} size="sm" />
-            )}
+        {messages.map((m) => {
+          const mediaEnv = parseMediaMessageBody(m.body);
+          return (
             <div
-              className={`max-w-[78%] border-2 border-poster-ink shadow-hard-sm px-3.5 py-2 ${
-                m.isMine
-                  ? 'bg-poster-yellow rounded-bubble-me'
-                  : 'bg-white rounded-bubble-peer'
-              }`}
+              key={m.id}
+              className={`flex items-end gap-2 ${m.isMine ? 'justify-end' : 'justify-start'}`}
             >
-              {!m.isMine && threadType === 'group' && (
-                <p className="font-mono text-[10px] font-bold text-poster-deepred mb-0.5">
-                  {m.senderName} <span className="text-poster-ink/50">@{m.senderHandle}</span>
-                </p>
+              {!m.isMine && (
+                <PersonaAvatar motif={m.senderMotif} color={m.senderColor} size="sm" />
               )}
-              <p className="text-sm whitespace-pre-wrap break-words">{m.body}</p>
-              <div className="flex items-center justify-end gap-1.5 mt-1 font-mono text-[9px] text-poster-ink/60">
-                {m.burnSeconds && (
-                  <span className="text-poster-deepred font-bold">🔥 {m.burnSeconds}s</span>
+              <div
+                className={`max-w-[78%] border-2 border-poster-ink shadow-hard-sm px-3.5 py-2 ${
+                  m.isMine
+                    ? 'bg-poster-yellow rounded-bubble-me'
+                    : 'bg-white rounded-bubble-peer'
+                }`}
+              >
+                {!m.isMine && threadType === 'group' && (
+                  <p className="font-mono text-[10px] font-bold text-poster-deepred mb-0.5">
+                    {m.senderName} <span className="text-poster-ink/50">@{m.senderHandle}</span>
+                  </p>
                 )}
-                <span>
-                  {new Date(m.createdAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
+                {mediaEnv ? (
+                  <EncryptedMediaCard envelope={mediaEnv} isMine={m.isMine} />
+                ) : (
+                  <p className="text-sm whitespace-pre-wrap break-words">{m.body}</p>
+                )}
+                <div className="flex items-center justify-end gap-1.5 mt-1 font-mono text-[9px] text-poster-ink/60">
+                  {m.burnSeconds && (
+                    <span className="text-poster-deepred font-bold">🔥 {m.burnSeconds}s</span>
+                  )}
+                  <span>
+                    {new Date(m.createdAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
         <div ref={bottomRef} />
       </div>
 
@@ -413,22 +555,49 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
         className="border-t-2 border-poster-ink bg-poster-cream p-2.5 sm:p-3 flex items-center gap-2"
       >
         <input
+          ref={fileInputRef}
+          type="file"
+          className="hidden"
+          onChange={handleEncryptedFilePick}
+          accept="image/*,audio/*,video/*,application/pdf,text/plain"
+        />
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => fileInputRef.current?.click()}
+          className="poster-btn p-2.5 bg-white hover:bg-poster-yellow text-poster-ink rounded-[12px_4px_12px_4px]"
+          title="Send AES-256-GCM encrypted media (up to 15 MB)"
+        >
+          <Paperclip className="w-4 h-4" />
+        </button>
+        <input
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
           maxLength={1000}
-          placeholder="Say something kind or chaotic..."
+          placeholder={uploading ? 'Encrypting & uploading...' : 'Say something kind or chaotic...'}
           className="poster-input flex-1 px-3.5 py-2.5 rounded-[12px_4px_12px_4px] text-sm"
         />
         <button
           type="submit"
-          disabled={sending || !text.trim()}
+          disabled={sending || uploading || !text.trim()}
           className="poster-btn px-4 py-2.5 bg-poster-red text-white font-bungee text-xs rounded-[12px_4px_12px_4px] flex items-center gap-1.5"
         >
           <Send className="w-4 h-4" />
           <span className="hidden sm:inline">SEND</span>
         </button>
       </form>
+
+      {threadType === 'direct' && direct?.peer && (
+        <VideoCallModal
+          isOpen={videoOpen}
+          onClose={() => setVideoOpen(false)}
+          threadId={threadId}
+          peerUserId={direct.peer.userId}
+          peerName={direct.peer.displayName}
+          myUserId={myUserId}
+        />
+      )}
 
       <SafetyModal
         isOpen={safetyOpen}

@@ -460,6 +460,7 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
             <ChatThreadPane
               threadType="group"
               group={activeGroup}
+              myUserId={profile.userId}
               onBack={() => setActiveGroup(null)}
               onStartDirect={handleStartDirectWith}
               onChanged={() => {
@@ -471,6 +472,7 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
             <ChatThreadPane
               threadType="direct"
               direct={activeDirect}
+              myUserId={profile.userId}
               onBack={() => setActiveDirect(null)}
               onChanged={refreshDirect}
             />
