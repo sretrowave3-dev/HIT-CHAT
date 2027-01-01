@@ -7,7 +7,7 @@ const securityHeaders = [
   { key: 'X-XSS-Protection', value: '1; mode=block' },
   {
     key: 'Permissions-Policy',
-    value: 'camera=(), microphone=(), geolocation=(self), interest-cohort=()',
+    value: 'camera=(self), microphone=(self), geolocation=(self), interest-cohort=()',
   },
   {
     key: 'Strict-Transport-Security',
