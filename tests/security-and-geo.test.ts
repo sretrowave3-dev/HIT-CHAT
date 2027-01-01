@@ -122,13 +122,16 @@ describe('Meetiour Zod validators', () => {
 });
 
 import {
+  createDevSessionToken,
   createOwnerGateToken,
+  isLocalDevAuthEnabled,
   isOwnerGateActive,
+  verifyDevSessionToken,
   verifyOwnerGateToken,
   verifyOwnerPassword,
 } from '@/lib/owner-gate';
 
-describe('Meetiour owner construction gate', () => {
+describe('Meetiour owner construction gate & local dev auth', () => {
   it('activates only when OWNER_ACCESS_PASSWORD is set and verifies constant-time password & tokens', () => {
     const prev = process.env.OWNER_ACCESS_PASSWORD;
     delete process.env.OWNER_ACCESS_PASSWORD;
@@ -144,6 +147,19 @@ describe('Meetiour owner construction gate', () => {
     expect(verifyOwnerGateToken(token)).toBe(true);
     expect(verifyOwnerGateToken(`${token}tampered`)).toBe(false);
     expect(verifyOwnerGateToken('invalid')).toBe(false);
+
+    const devToken = createDevSessionToken('dev_parivx');
+    expect(verifyDevSessionToken(devToken)).toBe('dev_parivx');
+    expect(verifyDevSessionToken(`${devToken}x`)).toBeNull();
+
+    const prevMode = process.env.DISABLE_GOOGLE_AUTH;
+    delete process.env.DISABLE_GOOGLE_AUTH;
+    expect(isLocalDevAuthEnabled()).toBe(false);
+    process.env.DISABLE_GOOGLE_AUTH = 'true';
+    expect(isLocalDevAuthEnabled()).toBe(true);
+
+    if (prevMode === undefined) delete process.env.DISABLE_GOOGLE_AUTH;
+    else process.env.DISABLE_GOOGLE_AUTH = prevMode;
 
     if (prev === undefined) {
       delete process.env.OWNER_ACCESS_PASSWORD;

@@ -6,6 +6,12 @@ import { getAuth } from './auth';
 import { AVATAR_MOTIFS, MOOD_TAGS, POSTER_COLORS } from './constants';
 import { generateAnonymousHandle } from './security';
 import { calculateProfileCompleteness, parseInterests } from './matching';
+import {
+  DEV_SESSION_COOKIE,
+  extractCookieValue,
+  isLocalDevAuthEnabled,
+  verifyDevSessionToken,
+} from './owner-gate';
 
 export interface PublicPersona {
   userId: string;
@@ -32,8 +38,8 @@ export interface PublicPersona {
 }
 
 /**
- * Resolves the authenticated Google session + ensures a pseudonymous public profile exists.
- * Real Google email, name, and photo are NEVER copied into the public profile by default.
+ * Resolves the authenticated session (Google OAuth via Better Auth, OR local dev password
+ * session when DISABLE_GOOGLE_AUTH=true) and ensures a profile row exists.
  */
 export async function getSessionAndProfile(requestHeaders?: Headers) {
   if (!hasDatabaseUrl()) {
@@ -41,14 +47,31 @@ export async function getSessionAndProfile(requestHeaders?: Headers) {
   }
 
   const hdrs = requestHeaders ?? (await headers());
-  const auth = getAuth();
-  const session = await auth.api.getSession({ headers: hdrs });
-  if (!session?.user?.id) {
+  let userId: string | null = null;
+  let resolvedSession: unknown = null;
+
+  if (isLocalDevAuthEnabled()) {
+    const devToken = extractCookieValue(hdrs.get('cookie'), DEV_SESSION_COOKIE);
+    userId = verifyDevSessionToken(devToken);
+    if (userId) {
+      resolvedSession = { user: { id: userId }, mode: 'local-dev' };
+    }
+  }
+
+  if (!userId && !isLocalDevAuthEnabled()) {
+    const auth = getAuth();
+    const session = await auth.api.getSession({ headers: hdrs });
+    if (session?.user?.id) {
+      userId = session.user.id;
+      resolvedSession = session;
+    }
+  }
+
+  if (!userId) {
     return null;
   }
 
   const db = getDb();
-  const userId = session.user.id;
 
   let existing = await db
     .select()
@@ -101,7 +124,7 @@ export async function getSessionAndProfile(requestHeaders?: Headers) {
     .set({ lastSeenAt: new Date(), updatedAt: new Date() })
     .where(eq(profiles.userId, userId));
 
-  return { userId, session, profile };
+  return { userId, session: resolvedSession, profile };
 }
 
 /**

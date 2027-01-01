@@ -347,7 +347,8 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
   };
 
   const handleSignOut = async () => {
-    await authClient.signOut();
+    await fetch('/api/gate/lock', { method: 'POST' }).catch(() => {});
+    await authClient.signOut().catch(() => {});
     router.push('/');
     router.refresh();
   };

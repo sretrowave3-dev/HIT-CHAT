@@ -4,15 +4,28 @@ import { redirect } from 'next/navigation';
 import { Shield, Lock, ArrowLeft } from 'lucide-react';
 import { isGoogleAuthConfigured } from '@/lib/auth';
 import { getSessionAndProfile } from '@/lib/session';
-import { hasOwnerAccess, isOwnerGateActive } from '@/lib/owner-gate';
+import { hasOwnerAccess, isLocalDevAuthEnabled, isOwnerGateActive } from '@/lib/owner-gate';
 import { GoogleSignInButton } from '@/components/GoogleSignInButton';
 import { LotusMotif } from '@/components/PosterMotifs';
 import { UnderConstructionGate } from '@/components/UnderConstructionGate';
 import { LockGateButton } from '@/components/LockGateButton';
+import { LocalDevLogin } from '@/components/LocalDevLogin';
 
 export const dynamic = 'force-dynamic';
 
 export default async function LoginPage() {
+  if (isLocalDevAuthEnabled()) {
+    try {
+      const ctx = await getSessionAndProfile();
+      if (ctx) {
+        redirect(ctx.profile.onboardingDone ? '/app' : '/onboarding');
+      }
+    } catch {
+      // Fall through to dev login form
+    }
+    return <LocalDevLogin />;
+  }
+
   const gateActive = isOwnerGateActive();
   const unlocked = await hasOwnerAccess();
 

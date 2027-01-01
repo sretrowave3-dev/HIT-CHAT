@@ -6,7 +6,7 @@ import { getDb, hasDatabaseUrl } from '@/db';
 import { groupChats } from '@/db/schema';
 import { isGoogleAuthConfigured } from '@/lib/auth';
 import { getSessionAndProfile } from '@/lib/session';
-import { hasOwnerAccess, isOwnerGateActive } from '@/lib/owner-gate';
+import { hasOwnerAccess, isLocalDevAuthEnabled, isOwnerGateActive } from '@/lib/owner-gate';
 import { GoogleSignInButton } from '@/components/GoogleSignInButton';
 import { ChevronMotif, GoogleIcon, LotusMotif, PersonaAvatar, SparkleMotif } from '@/components/PosterMotifs';
 
@@ -39,7 +39,8 @@ async function getTopGroupsPreview() {
 
 export default async function LandingPage() {
   const configured = isGoogleAuthConfigured();
-  const gateLocked = isOwnerGateActive() && !(await hasOwnerAccess());
+  const localDevMode = isLocalDevAuthEnabled();
+  const gateLocked = !localDevMode && isOwnerGateActive() && !(await hasOwnerAccess());
   let isSignedIn = false;
   try {
     const ctx = await getSessionAndProfile();
@@ -133,6 +134,14 @@ export default async function LandingPage() {
                 className="poster-btn px-7 py-4 bg-poster-yellow text-poster-ink font-bungee text-sm rounded-[16px_4px_16px_4px] text-center"
               >
                 ENTER MEETIOUR →
+              </Link>
+            ) : localDevMode ? (
+              <Link
+                href="/login"
+                className="poster-btn w-full sm:w-auto px-6 py-3.5 bg-poster-yellow hover:bg-poster-mustard text-poster-ink font-bungee text-sm tracking-wide rounded-[16px_4px_16px_4px] flex items-center justify-center gap-3"
+              >
+                <Lock className="w-4 h-4" />
+                <span>DEV PASSWORD LOGIN</span>
               </Link>
             ) : gateLocked ? (
               <Link

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
 
 export const OWNER_GATE_COOKIE = 'meetiour_owner_gate';
+export const DEV_SESSION_COOKIE = 'meetiour_dev_session';
 const GATE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 function getSigningSecret(): string {
@@ -10,6 +11,14 @@ function getSigningSecret(): string {
     process.env.OWNER_ACCESS_PASSWORD ||
     'meetiour-dev-gate-fallback'
   );
+}
+
+/**
+ * When DISABLE_GOOGLE_AUTH=true (default for laptop self-hosting),
+ * Google OAuth is turned off and users sign in with the dev password + profile handle.
+ */
+export function isLocalDevAuthEnabled(): boolean {
+  return process.env.DISABLE_GOOGLE_AUTH === 'true';
 }
 
 /**
@@ -72,6 +81,57 @@ export function verifyOwnerGateToken(token: string | undefined | null): boolean 
 }
 
 /**
+ * Mints a signed HttpOnly dev session token carrying userId (only used when DISABLE_GOOGLE_AUTH=true).
+ */
+export function createDevSessionToken(userId: string): string {
+  const expiresAt = Date.now() + GATE_TTL_MS;
+  const payload = `dev:v1:${userId}:${expiresAt}`;
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(payload)
+    .digest('base64url');
+  return `${userId}.${expiresAt}.${sig}`;
+}
+
+/**
+ * Verifies a signed dev session token and returns the userId if valid.
+ */
+export function verifyDevSessionToken(token: string | undefined | null): string | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const [userId, expRaw, providedSig] = parts;
+  if (!userId || userId.length > 80) return null;
+  const expiresAt = Number(expRaw);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) {
+    return null;
+  }
+
+  const payload = `dev:v1:${userId}:${expRaw}`;
+  const expectedSig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(payload)
+    .digest('base64url');
+
+  const a = Buffer.from(providedSig, 'utf8');
+  const b = Buffer.from(expectedSig, 'utf8');
+  if (a.length !== b.length) return null;
+  if (!crypto.timingSafeEqual(a, b)) return null;
+  return userId;
+}
+
+export function extractCookieValue(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  const match = cookieHeader
+    .split(';')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${name}=`));
+  if (!match) return null;
+  return decodeURIComponent(match.slice(name.length + 1));
+}
+
+/**
  * Server helper: returns true when the owner gate is disabled OR the caller holds a valid owner cookie.
  */
 export async function hasOwnerAccess(): Promise<boolean> {
@@ -85,12 +145,5 @@ export async function hasOwnerAccess(): Promise<boolean> {
  */
 export function hasOwnerAccessFromCookieHeader(cookieHeader: string | null): boolean {
   if (!isOwnerGateActive()) return true;
-  if (!cookieHeader) return false;
-  const match = cookieHeader
-    .split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${OWNER_GATE_COOKIE}=`));
-  if (!match) return false;
-  const value = decodeURIComponent(match.slice(OWNER_GATE_COOKIE.length + 1));
-  return verifyOwnerGateToken(value);
+  return verifyOwnerGateToken(extractCookieValue(cookieHeader, OWNER_GATE_COOKIE));
 }
