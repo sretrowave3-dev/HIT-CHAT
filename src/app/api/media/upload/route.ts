@@ -10,7 +10,11 @@ import { checkRateLimit } from '@/lib/rate-limit';
 import { EPHEMERAL_TTL_HOURS } from '@/lib/constants';
 import { MAX_ENCRYPTED_MEDIA_BYTES } from '@/lib/crypto/media-e2ee';
 
-const MEDIA_DIR = path.join(process.cwd(), 'data', 'encrypted-media');
+const MEDIA_DIR =
+  process.env.MEDIA_DIR ||
+  (process.env.VERCEL
+    ? '/tmp/meetiour-encrypted-media'
+    : path.join(process.cwd(), 'data', 'encrypted-media'));
 
 export async function POST(request: NextRequest) {
   const ctx = await getSessionAndProfile(request.headers);

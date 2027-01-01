@@ -6,7 +6,11 @@ import { getDb } from '@/db';
 import { directThreads, groupMembers } from '@/db/schema';
 import { getSessionAndProfile } from '@/lib/session';
 
-const MEDIA_DIR = path.join(process.cwd(), 'data', 'encrypted-media');
+const MEDIA_DIR =
+  process.env.MEDIA_DIR ||
+  (process.env.VERCEL
+    ? '/tmp/meetiour-encrypted-media'
+    : path.join(process.cwd(), 'data', 'encrypted-media'));
 const SAFE_ID_RE = /^enc_[a-f0-9]{24}$/;
 
 interface MediaMeta {
