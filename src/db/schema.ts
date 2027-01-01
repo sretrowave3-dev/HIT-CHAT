@@ -384,3 +384,30 @@ export const pairCheckins = pgTable(
   })
 );
 
+// --- Durable Ephemeral WebRTC Signaling (90s TTL for Vercel serverless reliability) ---
+
+export const rtcSignals = pgTable(
+  'rtc_signals',
+  {
+    id: text('id').primaryKey(),
+    threadId: text('thread_id').notNull(),
+    fromUserId: text('from_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    toUserId: text('to_user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(), // ring | offer | answer | ice | activity | hangup
+    payload: text('payload').notNull().default('{}'), // JSON string
+    consumed: boolean('consumed').notNull().default(false),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').notNull().defaultNow(),
+  },
+  (table) => ({
+    toUserIdx: index('rtc_to_user_idx').on(table.toUserId, table.consumed, table.createdAt),
+    threadIdx: index('rtc_thread_idx').on(table.threadId, table.toUserId, table.consumed),
+    expiresIdx: index('rtc_expires_idx').on(table.expiresAt),
+  })
+);
+
+

@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { lt } from 'drizzle-orm';
 import { getDb, hasDatabaseUrl } from '@/db';
-import { matchQueue, messages, rateLimitBuckets } from '@/db/schema';
+import { matchQueue, messages, rateLimitBuckets, rtcSignals } from '@/db/schema';
 
 /**
- * Scheduled cleanup endpoint for expired ephemeral messages, stale match queues, and rate-limit buckets.
+ * Scheduled cleanup endpoint for expired ephemeral messages, stale match queues, RTC signals, and rate-limit buckets.
  * Protected by Authorization: Bearer <CRON_SECRET>.
  */
 export async function GET(request: NextRequest) {
@@ -38,12 +38,18 @@ export async function GET(request: NextRequest) {
     .where(lt(matchQueue.enqueuedAt, queueCutoff))
     .returning({ userId: matchQueue.userId });
 
+  const deletedSignals = await db
+    .delete(rtcSignals)
+    .where(lt(rtcSignals.expiresAt, now))
+    .returning({ id: rtcSignals.id });
+
   return NextResponse.json({
     ok: true,
     purged: {
       messages: deletedMessages.length,
       rateLimitBuckets: deletedBuckets.length,
       staleQueueEntries: deletedQueue.length,
+      rtcSignals: deletedSignals.length,
     },
     ranAt: now.toISOString(),
   });

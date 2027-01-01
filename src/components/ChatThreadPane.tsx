@@ -591,6 +591,7 @@ export const ChatThreadPane: React.FC<ChatThreadPaneProps> = ({
       {threadType === 'direct' && direct?.peer && (
         <VideoCallModal
           isOpen={videoOpen}
+          role="caller"
           onClose={() => setVideoOpen(false)}
           threadId={threadId}
           peerUserId={direct.peer.userId}

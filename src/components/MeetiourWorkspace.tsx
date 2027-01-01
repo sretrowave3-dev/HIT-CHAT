@@ -27,6 +27,8 @@ import { ChatThreadPane } from './ChatThreadPane';
 import { CreateGroupModal } from './CreateGroupModal';
 import { OnboardingForm } from './OnboardingForm';
 import { ConnectTab } from './ConnectTab';
+import { IncomingCallBanner, IncomingCallDTO } from './IncomingCallBanner';
+import { VideoCallModal } from './VideoCallModal';
 import { DirectThreadDTO, GroupDTO, PairLeaderboardDTO, PersonaDTO } from './types';
 
 type TabKey = 'connect' | 'strangers' | 'groups' | 'leaderboard' | 'nearby' | 'safety';
@@ -83,6 +85,34 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
 
   // Safety
   const [blockedUsers, setBlockedUsers] = useState<PersonaDTO[]>([]);
+
+  // Global Incoming Video Calls (works on ANY tab or chat!)
+  const [incomingCall, setIncomingCall] = useState<IncomingCallDTO | null>(null);
+  const [answeredCall, setAnsweredCall] = useState<IncomingCallDTO | null>(null);
+
+  useEffect(() => {
+    if (answeredCall) return;
+    let cancelled = false;
+    const pollIncoming = async () => {
+      try {
+        const res = await fetch('/api/rtc/signal?scope=incoming', { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const first = (data.incoming ?? [])[0] ?? null;
+        if (!cancelled) {
+          setIncomingCall(first);
+        }
+      } catch {
+        // Quiet retry
+      }
+    };
+    pollIncoming();
+    const timer = setInterval(pollIncoming, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [answeredCall]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1213,6 +1243,44 @@ export const MeetiourWorkspace: React.FC<MeetiourWorkspaceProps> = ({
           showToast(`Created ${group.name}! Invite code: ${group.inviteCode}`);
         }}
       />
+
+      <IncomingCallBanner
+        call={answeredCall ? null : incomingCall}
+        onAccept={(call) => {
+          setIncomingCall(null);
+          setAnsweredCall(call);
+        }}
+        onDecline={async (call) => {
+          setIncomingCall(null);
+          await fetch('/api/rtc/signal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              threadId: call.threadId,
+              toUserId: call.fromUserId,
+              type: 'hangup',
+              payload: { reason: 'declined' },
+            }),
+          }).catch(() => {});
+          showToast('Call declined.');
+        }}
+      />
+
+      {answeredCall && (
+        <VideoCallModal
+          isOpen
+          role="callee"
+          initialOffer={answeredCall.offer}
+          threadId={answeredCall.threadId}
+          peerUserId={answeredCall.fromUserId}
+          peerName={answeredCall.caller?.displayName ?? 'Caller'}
+          myUserId={profile.userId}
+          onClose={() => {
+            setAnsweredCall(null);
+            setIncomingCall(null);
+          }}
+        />
+      )}
     </div>
   );
 };

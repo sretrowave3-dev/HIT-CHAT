@@ -27,12 +27,15 @@ interface VideoCallModalProps {
   peerUserId: string;
   peerName: string;
   myUserId?: string;
+  role?: 'caller' | 'callee';
+  initialOffer?: RTCSessionDescriptionInit | null;
 }
 
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ],
 };
 
@@ -43,8 +46,12 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
   peerUserId,
   peerName,
   myUserId,
+  role = 'caller',
+  initialOffer = null,
 }) => {
-  const [status, setStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
+  const [status, setStatus] = useState<'idle' | 'ringing' | 'connecting' | 'connected' | 'error'>(
+    'idle'
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
@@ -69,11 +76,15 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const gateRef = useRef<BrowserActivityGate | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const answeredOfferRef = useRef(false);
   const lastBothActiveRef = useRef<number>(Date.now());
   const ticksRef = useRef({ total: 0, gated: 0 });
+  const lastActivitySentRef = useRef<number>(0);
 
   const sendSignal = useCallback(
     async (type: 'offer' | 'answer' | 'ice' | 'activity' | 'hangup' | 'ring', payload: unknown) => {
+      // Send instantly over WebSocket when available (laptop mode)
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(
           JSON.stringify({
@@ -84,46 +95,60 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
             payload,
           })
         );
-        return;
       }
-      await fetch('/api/rtc/signal', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ threadId, toUserId: peerUserId, type, payload }),
-      }).catch(() => {});
+      // Always persist critical handshake signals via durable Postgres route (reliable on Vercel serverless)
+      if (type !== 'activity' || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        await fetch('/api/rtc/signal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ threadId, toUserId: peerUserId, type, payload }),
+        }).catch(() => {});
+      }
     },
     [peerUserId, threadId]
   );
 
-  const applyVideoGateBitrate = useCallback(async (sendFull: boolean) => {
-    const pc = pcRef.current;
-    if (!pc) return;
-    const videoSender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-    if (!videoSender) return;
-    try {
-      const params = videoSender.getParameters();
-      if (!params.encodings || params.encodings.length === 0) {
-        params.encodings = [{}];
-      }
-      if (sendFull) {
-        params.encodings[0].active = true;
-        params.encodings[0].maxBitrate = potatoMode ? 180_000 : 650_000;
-        params.encodings[0].maxFramerate = potatoMode ? 10 : 24;
-      } else {
-        // Activity-gated idle mode: ultra-low trickle bitrate instead of flooding network
-        params.encodings[0].active = true;
-        params.encodings[0].maxBitrate = 25_000;
-        params.encodings[0].maxFramerate = 1;
-      }
-      await videoSender.setParameters(params);
-    } catch {
-      // Some browsers restrict setParameters before negotiation completes
+  const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
+    if (!pc.remoteDescription) return;
+    const queued = pendingIceRef.current.splice(0);
+    for (const candidate of queued) {
+      await pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(() => {});
     }
-  }, [potatoMode]);
+  }, []);
+
+  const applyVideoGateBitrate = useCallback(
+    async (sendFull: boolean) => {
+      const pc = pcRef.current;
+      if (!pc) return;
+      const videoSender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (!videoSender) return;
+      try {
+        const params = videoSender.getParameters();
+        if (!params.encodings || params.encodings.length === 0) {
+          params.encodings = [{}];
+        }
+        if (sendFull) {
+          params.encodings[0].active = true;
+          params.encodings[0].maxBitrate = potatoMode ? 180_000 : 650_000;
+          params.encodings[0].maxFramerate = potatoMode ? 10 : 24;
+        } else {
+          params.encodings[0].active = true;
+          params.encodings[0].maxBitrate = 25_000;
+          params.encodings[0].maxFramerate = 1;
+        }
+        await videoSender.setParameters(params);
+      } catch {
+        // Some browsers restrict setParameters before negotiation finishes
+      }
+    },
+    [potatoMode]
+  );
 
   const cleanup = useCallback(() => {
     gateRef.current?.stop();
     gateRef.current = null;
+    pendingIceRef.current = [];
+    answeredOfferRef.current = false;
 
     if (pcRef.current) {
       pcRef.current.close();
@@ -139,6 +164,20 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
     }
   }, []);
 
+  const acceptOffer = useCallback(
+    async (pc: RTCPeerConnection, offerInit: RTCSessionDescriptionInit) => {
+      if (answeredOfferRef.current) return;
+      answeredOfferRef.current = true;
+      await pc.setRemoteDescription(new RTCSessionDescription(offerInit));
+      await flushPendingIce(pc);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await sendSignal('answer', { type: answer.type, sdp: answer.sdp });
+      setStatus('connecting');
+    },
+    [flushPendingIce, sendSignal]
+  );
+
   const handleIncomingSignal = useCallback(
     async (signalType: string, payload: unknown) => {
       const pc = pcRef.current;
@@ -153,32 +192,42 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
         return;
       }
       if (!pc) return;
-      if (signalType === 'offer' && payload) {
-        await pc.setRemoteDescription(new RTCSessionDescription(payload as RTCSessionDescriptionInit));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        await sendSignal('answer', answer);
-        setStatus('connected');
-      } else if (signalType === 'answer' && payload) {
-        await pc.setRemoteDescription(new RTCSessionDescription(payload as RTCSessionDescriptionInit));
-        setStatus('connected');
+
+      if (signalType === 'offer' && payload && role === 'callee') {
+        await acceptOffer(pc, payload as RTCSessionDescriptionInit);
+      } else if (signalType === 'answer' && payload && role === 'caller') {
+        if (!pc.currentRemoteDescription) {
+          await pc.setRemoteDescription(
+            new RTCSessionDescription(payload as RTCSessionDescriptionInit)
+          );
+          await flushPendingIce(pc);
+          setStatus('connecting');
+        }
       } else if (signalType === 'ice' && payload) {
-        await pc.addIceCandidate(new RTCIceCandidate(payload as RTCIceCandidateInit)).catch(() => {});
+        const ice = payload as RTCIceCandidateInit;
+        if (pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+        } else {
+          pendingIceRef.current.push(ice);
+        }
       }
     },
-    [cleanup, onClose, sendSignal]
+    [acceptOffer, cleanup, flushPendingIce, onClose, role]
   );
 
+  // Boot call session once per modal open (no teardown when toggling potatoMode)
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     ticksRef.current = { total: 0, gated: 0 };
+    answeredOfferRef.current = false;
+    pendingIceRef.current = [];
 
     async function boot() {
-      setStatus('connecting');
+      setStatus(role === 'caller' ? 'ringing' : 'connecting');
       setErrorMsg(null);
 
-      // Connect local laptop WebSocket if available (falls back cleanly to /api/rtc/signal polling)
+      // Connect local laptop WebSocket if available (gracefully skipped on Vercel serverless)
       try {
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const ws = new WebSocket(
@@ -196,15 +245,13 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
         };
         wsRef.current = ws;
       } catch {
-        // Fallback HTTP polling still runs below
+        // Durable HTTP polling runs below regardless
       }
 
       try {
         const constraints: MediaStreamConstraints = {
           audio: { echoCancellation: true, noiseSuppression: true },
-          video: potatoMode
-            ? { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 10, max: 12 } }
-            : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 20, max: 24 } },
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 20, max: 24 } },
         };
 
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -229,28 +276,45 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
           setStatus('connected');
         };
 
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected') {
+            setStatus('connected');
+          }
+        };
+
         pc.onicecandidate = (evt) => {
           if (evt.candidate) {
-            sendSignal('ice', evt.candidate);
+            sendSignal('ice', evt.candidate.toJSON());
           }
         };
 
         // Start ultra-lightweight motion + voice activity detector
-        const gate = new BrowserActivityGate(potatoMode ? POTATO_GATE_CONFIG : DEFAULT_GATE_CONFIG);
+        const gate = new BrowserActivityGate(DEFAULT_GATE_CONFIG);
         gateRef.current = gate;
         if (localVideoRef.current) {
           gate.start(localVideoRef.current, stream, (sample) => {
             setLocalSample(sample);
-            sendSignal('activity', {
-              videoActive: sample.videoActive,
-              audioActive: sample.audioActive,
-            });
+            const now = Date.now();
+            // Throttle activity signal writes to max 1 per 900ms over HTTP (instant over WS)
+            if (now - lastActivitySentRef.current > 900) {
+              lastActivitySentRef.current = now;
+              sendSignal('activity', {
+                videoActive: sample.videoActive,
+                audioActive: sample.audioActive,
+              });
+            }
           });
         }
 
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        await sendSignal('offer', offer);
+        if (role === 'caller') {
+          // Notify callee immediately with an explicit ring + SDP offer
+          await sendSignal('ring', { startedAt: Date.now() });
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await sendSignal('offer', { type: offer.type, sdp: offer.sdp });
+        } else if (initialOffer) {
+          await acceptOffer(pc, initialOffer);
+        }
       } catch (err) {
         if (!cancelled) {
           setStatus('error');
@@ -265,9 +329,8 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
 
     boot();
 
-    // Poll HTTP fallback signals in case WebSocket isn't active
+    // Durable HTTP polling keeps signaling working reliably on Vercel serverless
     const pollTimer = setInterval(async () => {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) return;
       try {
         const res = await fetch(`/api/rtc/signal?threadId=${encodeURIComponent(threadId)}`, {
           cache: 'no-store',
@@ -280,7 +343,7 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
       } catch {
         // Ignore transient poll error
       }
-    }, 1000);
+    }, 1200);
 
     return () => {
       cancelled = true;
@@ -288,7 +351,12 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
       cleanup();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, potatoMode, threadId]);
+  }, [isOpen, threadId, role]);
+
+  // Adjust detector cadence dynamically when Potato PC Mode is toggled (no call drop!)
+  useEffect(() => {
+    gateRef.current?.updateConfig(potatoMode ? POTATO_GATE_CONFIG : DEFAULT_GATE_CONFIG);
+  }, [potatoMode]);
 
   // Dual-end activity gate decision
   useEffect(() => {
@@ -344,6 +412,15 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
     onClose();
   };
 
+  const statusLabel =
+    status === 'ringing'
+      ? 'RINGING PEER...'
+      : status === 'connecting'
+      ? 'CONNECTING...'
+      : status === 'connected'
+      ? 'LIVE CONNECTED'
+      : status.toUpperCase();
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-poster-ink/85 p-3 sm:p-5">
       <div
@@ -355,7 +432,7 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-poster-ink pb-2.5">
           <div>
             <p className="font-mono text-[10px] font-bold uppercase text-poster-deepred flex items-center gap-1">
-              <Wifi className="w-3.5 h-3.5" /> P2P Video Call · {status.toUpperCase()}
+              <Wifi className="w-3.5 h-3.5" /> P2P Video Call · {statusLabel}
             </p>
             <h3 className="font-bungee text-lg">{peerName}</h3>
           </div>
@@ -377,7 +454,7 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
               className={`poster-btn px-2.5 py-1.5 rounded-[8px_2px_8px_2px] font-mono text-[10px] font-bold flex items-center gap-1 ${
                 potatoMode ? 'bg-poster-yellow text-poster-ink' : 'bg-white'
               }`}
-              title="320x240 @ 10fps + low-CPU sampling for older PCs"
+              title="Low bitrate + low-CPU sampling for older PCs"
             >
               <Cpu className="w-3.5 h-3.5" />
               {potatoMode ? 'POTATO ON' : 'POTATO MODE'}
@@ -394,6 +471,13 @@ export const VideoCallModal: React.FC<VideoCallModalProps> = ({
               playsInline
               className="w-full h-full object-cover"
             />
+            {status !== 'connected' && (
+              <div className="absolute inset-0 flex items-center justify-center bg-poster-ink/70 text-poster-yellow font-mono text-xs font-bold px-4 text-center">
+                {status === 'ringing'
+                  ? `Waiting for ${peerName} to answer...`
+                  : `Connecting to ${peerName}...`}
+              </div>
+            )}
             <span className="absolute top-2 left-2 bg-poster-ink/80 text-poster-yellow font-mono text-[10px] font-bold px-2 py-0.5 rounded-sm border border-poster-yellow">
               {peerName} · {remoteActive ? 'ACTIVE' : 'IDLE'}
             </span>
